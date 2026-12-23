@@ -35,6 +35,14 @@ $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $log = Join-Path $here 'install-log.txt'
 
+# Remove Mark-of-the-Web from a downloaded/extracted copy so child scripts
+# (shortcut.ps1, goodnight.ps1, ...) are not blocked by PowerShell.
+try {
+    Get-ChildItem -LiteralPath $here -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in '.ps1', '.psm1', '.cmd', '.bat' } |
+        Unblock-File -ErrorAction SilentlyContinue
+} catch { }
+
 function Write-Step([string]$Text) {
     Write-Host ""
     Write-Host "== $Text ==" -ForegroundColor Cyan

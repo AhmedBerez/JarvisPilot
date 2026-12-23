@@ -66,6 +66,22 @@
   self-signed release verifies integrity locally (`UnknownError` due to
   untrusted root) but still needs a CA-issued certificate for SmartScreen
   trust on other PCs.
+- **Branding and app logo**: added the `app/assets/logo.svg` vector master,
+  1024px `logo.png`, 72px Settings mark, and a regenerated multi-resolution
+  `jarvis.ico` (16-256 px). The Settings sidebar/window icon, setup launcher,
+  Start Menu/Desktop/Startup shortcuts, and Windows Installed apps entry now
+  use the Jarvis Pilot logo instead of the generic Python icon. Added the
+  README banner and 1280x640 GitHub social preview under `docs/assets/`.
+  Installer unit tests cover the asset set, shortcut/Installed-apps icon
+  wiring, and the icon fallback.
+- **Windows install permissions**: the native `JarvisPilotSetup.exe` launcher
+  now embeds an `asInvoker` manifest (with DPI and long-path awareness) so
+  per-user installs do not trigger UAC installer detection, and `setup.ps1`
+  clears Mark-of-the-Web from downloaded repository scripts after launch.
+  Added `.gitattributes` so `.cmd` launchers stay CRLF in source archives.
+  SmartScreen publisher warnings still require a trusted code-signing
+  certificate and reputation; local self-signed builds remain `UnknownError`
+  on other PCs. Installer tests assert the manifest and unblock hook.
 - **GitHub Copilot context**: added `.github/copilot-instructions.md` with
   the architecture map, non-negotiable safety/privacy invariants, test
   commands, Git/GitHub rules, and release-signing notes so the GitHub Copilot

@@ -20,7 +20,7 @@ most modules assume Windows APIs.
 
    The seven app suites total 303 tests and take about two minutes; the Tk
    smoke test builds, saves and reloads all nine Settings pages in a temporary
-   folder without touching real settings. The installer suite adds 8 tests and
+   folder without touching real settings. The installer suite adds 12 tests and
    the installer's `--full-tests` switch runs all of them.
 
 3. Keep changes consistent with the existing style: standard library first,

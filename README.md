@@ -1,5 +1,9 @@
 # Jarvis Pilot
 
+<p align="center">
+  <img src="docs/assets/banner.png" alt="Jarvis Pilot — local-first voice assistant for Windows" width="820">
+</p>
+
 **A fully local, always-on voice assistant for Windows.** Say *"Hey Jarvis"*,
 then talk: open apps, control media and volume, click buttons on screen,
 create documents, run saved tasks, and shut the PC down — all on your own
@@ -76,6 +80,19 @@ Jarvis all install per-user.
    - downloads the selected models and speech assets,
    - runs self-tests and creates shortcuts.
 4. Say **"Hey Jarvis"**.
+
+### Windows permissions and SmartScreen
+
+The installer runs per-user and does not need administrator rights. The
+compiled `JarvisPilotSetup.exe` launcher embeds an `asInvoker` manifest so
+Windows does not auto-elevate it, the `.cmd`/launcher entry points use
+`-ExecutionPolicy Bypass`, and `setup.ps1` clears the Mark-of-the-Web flag
+from the repository scripts after launch so child scripts are not blocked.
+Source downloads are still unsigned, so SmartScreen may show **Windows
+protected your PC**: click **More info → Run anyway**. A local self-signed
+build also warns as an unknown publisher on other PCs; removing SmartScreen
+warnings requires a CA-issued code-signing certificate and reputation (see
+[Docs/Troubleshooting](docs/TROUBLESHOOTING.md)).
 
 ### Check first (no changes)
 
@@ -346,13 +363,19 @@ Get-Content "$env:LOCALAPPDATA\Jarvis\wake\jarvis-wake.log" -Tail 30
 
 ```text
 installer/   spec detection, tier choice, install, signing + uninstall logic
-app/         voice modules and the seven test suites (303 tests)
+app/         voice modules, branding assets/, and the seven test suites (303 tests)
 wake/        listener, worker, and shared wake helpers
 overlay/     Apache-2.0 patches applied to the pinned OpenJarvis base
 templates/   config and launcher templates
 benchmarks/  startup, fast-router, wake-frame and live-idle benchmark script
-docs/        troubleshooting and architecture notes
+docs/        troubleshooting, architecture notes, banner + social preview
 ```
+
+Branding assets live in `app/assets/` (`logo.svg` vector master, `logo.png`,
+`logo-72.png`, multi-resolution `jarvis.ico`) and `docs/assets/` (README
+banner and 1280x640 GitHub social preview). The icon is used by the Settings
+app, Start Menu/Desktop/Startup shortcuts, the Windows Installed apps entry,
+and the compiled setup launcher.
 
 Run the tests with the installed virtualenv:
 
@@ -403,8 +426,8 @@ light and moderate desktop load):
 The wake frame is dominated by openWakeWord's ONNX inference; the NumPy gain
 step is about 1-2% of the frame, and the worker is not resident while idle.
 
-The installer's tier logic is covered by `installer/test_installer.py`
-(boundaries, recommendations, GPU parsing, config template, copy rules).
+The installer's tier logic, branding assets, icon wiring, launcher manifest and
+script-unblock hook are covered by `installer/test_installer.py`.
 
 To update the upstream base, change the commit in
 `installer/models.json` and refresh the files in `overlay/`; every patched

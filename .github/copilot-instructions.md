@@ -40,6 +40,9 @@ coding agent, Copilot CLI, and editor chat. Read `README.md` and
     `discord_rpc.py`, `discord_rpc_service.py`, `discord_bot.py`,
     `goodnight.ps1` — optional integrations and shutdown helper.
   - `optimizer.py` — idempotent config/env tuning with atomic writes.
+  - `assets/` — branding: `logo.svg` vector master, `logo.png` (1024px),
+    `logo-72.png` (Settings sidebar) and multi-resolution `jarvis.ico`
+    (16–256 px; window, launcher, shortcuts and Installed apps icon).
 - `installer/` — Windows installer, tier logic, model/dependency manifest
   (`models.json`), prefetch helper, native C# launcher, signing script, and
   the 8-test installer suite. The installer pins an OpenJarvis commit and
@@ -52,6 +55,8 @@ coding agent, Copilot CLI, and editor chat. Read `README.md` and
   benchmark, with graceful skips for optional dependencies.
 - `docs/TROUBLESHOOTING.md` — user-facing diagnostics (wake, Ollama,
   SmartScreen/signing, Discord, logs, clean reinstall).
+- `docs/assets/` — README banner (`banner.png`) and the 1280x640 GitHub
+  social preview (`social-preview.png`).
 
 ## Non-negotiable invariants
 
@@ -83,7 +88,10 @@ product requirement:
 - **Installer safety.** Keep SHA-256 verification for the pinned upstream
   archive, reject unsafe archive paths/links, verify the Ollama installer
   signature before launch, and keep writes atomic. All installer subprocesses
-  need timeouts.
+  need timeouts. Keep the `asInvoker` launcher manifest (per-user installs
+  must not request elevation) and the Mark-of-the-Web cleanup in `setup.ps1`;
+  never add automatic trust-store changes or Defender exclusions to suppress
+  SmartScreen.
 - **Upstream overlay attribution.** Any modified file under
   `overlay/src/openjarvis/` keeps its Apache-2.0 modification header naming
   the changed behavior and upstream project. Update `NOTICE` when the overlay
@@ -115,6 +123,12 @@ product requirement:
   update `app/README.md` / `CHANGELOG.md` when commands or behavior change.
 - Keep comments and docs neutral and public-repository ready: no personal
   paths, machine names, account credentials, or bot framing.
+- Branding lives in `app/assets/` and `docs/assets/`. `logo.svg` is the master
+  emblem; regenerate `logo.png`, `logo-72.png`, and multi-resolution
+  `jarvis.ico` together, and keep the README banner and social preview
+  matching. The Settings sidebar, window/launcher icon, Start Menu/Desktop/
+  Startup shortcuts, and Installed apps entry should all use `jarvis.ico` /
+  `logo-72.png`.
 
 ## Testing
 
@@ -131,7 +145,7 @@ Pop-Location
 & $py -X utf8 -B .\installer\test_installer.py
 ```
 
-Expected baseline: 303 app tests, 8 installer tests, and a passing Tk smoke
+Expected baseline: 303 app tests, 12 installer tests, and a passing Tk smoke
 test that builds all nine Settings pages in a temporary folder. Use `-B` to
 avoid writing `__pycache__` into the repository. Use temporary files/env
 overrides for tests; never touch the user's real settings, tokens, or live

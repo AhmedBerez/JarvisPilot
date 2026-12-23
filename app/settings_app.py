@@ -400,14 +400,27 @@ class SettingsApp(tk.Tk):
         # brand
         brand = tk.Frame(sidebar, bg=COLORS["sidebar"])
         brand.pack(fill="x", padx=18, pady=(20, 22))
-        logo = tk.Canvas(
-            brand, width=36, height=36, bg=COLORS["sidebar"], highlightthickness=0, bd=0
-        )
-        logo.pack(side="left")
-        logo.create_oval(1, 1, 35, 35, fill="#2563eb", outline="")
-        logo.create_oval(2, 2, 34, 34, fill=COLORS["accent"], outline="")
-        logo.create_oval(25, 3, 34, 12, fill="#fde047", outline=COLORS["sidebar"], width=1)
-        logo.create_text(17, 19, text="J", fill=COLORS["accent_text"], font=(FONT, 16, "bold"))
+        logo_photo = None
+        logo_path = self.paths.icon_file.parent / "logo-72.png"
+        if logo_path.is_file():
+            try:
+                logo_photo = tk.PhotoImage(file=str(logo_path)).subsample(2)
+            except (tk.TclError, OSError):
+                logo_photo = None
+        if logo_photo is not None:
+            self._brand_logo_photo = logo_photo
+            tk.Label(
+                brand, image=logo_photo, bg=COLORS["sidebar"], bd=0
+            ).pack(side="left")
+        else:
+            logo = tk.Canvas(
+                brand, width=36, height=36, bg=COLORS["sidebar"], highlightthickness=0, bd=0
+            )
+            logo.pack(side="left")
+            logo.create_oval(1, 1, 35, 35, fill="#2563eb", outline="")
+            logo.create_oval(2, 2, 34, 34, fill=COLORS["accent"], outline="")
+            logo.create_oval(25, 3, 34, 12, fill="#fde047", outline=COLORS["sidebar"], width=1)
+            logo.create_text(17, 19, text="J", fill=COLORS["accent_text"], font=(FONT, 16, "bold"))
         brand_text = tk.Frame(brand, bg=COLORS["sidebar"])
         brand_text.pack(side="left", padx=(10, 0))
         tk.Label(

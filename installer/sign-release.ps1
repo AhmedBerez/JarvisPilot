@@ -147,10 +147,15 @@ function Build-Launcher([string]$SourceRoot, [string]$TargetDir) {
         '/nologo', '/optimize+', '/target:exe', '/platform:anycpu',
         "/out:$output"
     )
+    $manifest = Join-Path $SourceRoot 'installer\launcher\JarvisPilotSetup.manifest'
+    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+        throw "Launcher manifest is missing: $manifest"
+    }
     $icon = Join-Path $SourceRoot 'app\assets\jarvis.ico'
     if (Test-Path -LiteralPath $icon -PathType Leaf) {
         $arguments += "/win32icon:$icon"
     }
+    $arguments += "/win32manifest:$manifest"
     $arguments += $sourceFile
     & $csc @arguments
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $output -PathType Leaf)) {

@@ -1,4 +1,5 @@
-"""Unit tests for the installer's spec detection and tier logic.
+"""Unit tests for the installer's tier logic, branding assets, and
+permission hardening.
 
 Run with any Python 3.10+:
 
@@ -8,10 +9,15 @@ Run with any Python 3.10+:
 from __future__ import annotations
 
 import importlib.util
+import os
+import struct
 import sys
 import tempfile
+import types
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 _SPEC = importlib.util.spec_from_file_location("jarvis_installer", HERE / "install.py")
@@ -81,6 +87,126 @@ class TierTests(unittest.TestCase):
             self.assertEqual(copied, 1)
             self.assertTrue((destination / "a.py").is_file())
             self.assertFalse((destination / "__pycache__").exists())
+
+
+class BrandingAndPermissionTests(unittest.TestCase):
+    def test_branding_assets_present(self) -> None:
+        repo = HERE.parent
+        assets = repo / "app" / "assets"
+        for name in ("logo.svg", "logo.png", "logo-72.png", "jarvis.ico"):
+            self.assertTrue((assets / name).is_file(), name)
+        svg = ET.parse(assets / "logo.svg").getroot()
+        self.assertEqual(svg.attrib.get("viewBox"), "0 0 1024 1024")
+
+        def png_size(path: Path) -> tuple[int, int]:
+            data = path.read_bytes()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n", path.name)
+            return struct.unpack(">II", data[16:24])
+
+        self.assertEqual(png_size(assets / "logo.png"), (1024, 1024))
+        self.assertEqual(png_size(assets / "logo-72.png"), (72, 72))
+        docs = repo / "docs" / "assets"
+        self.assertEqual(png_size(docs / "banner.png"), (1600, 420))
+        self.assertEqual(png_size(docs / "social-preview.png"), (1280, 640))
+
+        data = (assets / "jarvis.ico").read_bytes()
+        reserved, kind, count = struct.unpack_from("<HHH", data, 0)
+        self.assertEqual((reserved, kind), (0, 1))
+        self.assertGreaterEqual(count, 7)
+        sizes = set()
+        for index in range(count):
+            width, height = struct.unpack_from("<BB", data, 6 + 16 * index)
+            sizes.add((width or 256, height or 256))
+        for size in (16, 24, 32, 48, 64, 128, 256):
+            self.assertIn((size, size), sizes)
+
+        readme = (repo / "README.md").read_text(encoding="utf-8")
+        self.assertIn("docs/assets/banner.png", readme)
+
+    def test_permission_hardening_present(self) -> None:
+        repo = HERE.parent
+        manifest = ET.parse(HERE / "launcher" / "JarvisPilotSetup.manifest").getroot()
+        levels = [node for node in manifest.iter() if node.tag.endswith("requestedExecutionLevel")]
+        self.assertEqual(len(levels), 1)
+        self.assertEqual(levels[0].attrib.get("level"), "asInvoker")
+        self.assertEqual(levels[0].attrib.get("uiAccess"), "false")
+        self.assertTrue(any(node.tag.endswith("longPathAware") for node in manifest.iter()))
+
+        sign = (HERE / "sign-release.ps1").read_text(encoding="utf-8")
+        self.assertIn("/win32manifest:", sign)
+        self.assertIn("JarvisPilotSetup.manifest", sign)
+        setup = (repo / "setup.ps1").read_text(encoding="utf-8")
+        self.assertIn("Unblock-File", setup)
+
+    def test_shortcuts_use_branded_icon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / "Jarvis"
+            icon = root / "app" / "assets" / "jarvis.ico"
+            icon.parent.mkdir(parents=True)
+            icon.write_bytes(b"ico")
+            appdata = tmp_path / "appdata"
+            desktop = tmp_path / "Desktop"
+            desktop.mkdir()
+            calls: list[tuple[Path, Path, dict]] = []
+
+            def fake_shortcut(link, target, **kwargs):
+                calls.append((Path(link), Path(target), kwargs))
+
+            with mock.patch.dict(os.environ, {"APPDATA": str(appdata)}), \
+                    mock.patch.object(install, "shortcut", side_effect=fake_shortcut), \
+                    mock.patch.object(install, "known_folder", return_value=desktop), \
+                    mock.patch.object(install, "say"):
+                install.install_shortcuts(
+                    types.SimpleNamespace(root=root), autostart=True, desktop=True
+                )
+
+            self.assertEqual(len(calls), 6)
+            self.assertTrue(all(call[2].get("icon") == str(icon) for call in calls))
+            links = {call[0] for call in calls}
+            self.assertIn(desktop / "Jarvis.lnk", links)
+            startup = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+            self.assertIn(startup / "Jarvis.lnk", links)
+            start_menu = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Jarvis Pilot"
+            self.assertIn(start_menu / "Settings.lnk", links)
+
+            calls.clear()
+            icon.unlink()
+            with mock.patch.dict(os.environ, {"APPDATA": str(appdata)}), \
+                    mock.patch.object(install, "shortcut", side_effect=fake_shortcut), \
+                    mock.patch.object(install, "say"):
+                install.install_shortcuts(
+                    types.SimpleNamespace(root=root), autostart=False, desktop=False
+                )
+            fallback = str(root / ".venv" / "Scripts" / "pythonw.exe")
+            self.assertEqual(len(calls), 4)
+            self.assertTrue(all(call[2].get("icon") == fallback for call in calls))
+
+    def test_uninstall_entry_uses_branded_icon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Jarvis"
+            icon = root / "app" / "assets" / "jarvis.ico"
+            icon.parent.mkdir(parents=True)
+            icon.write_bytes(b"ico")
+            values: dict[str, object] = {}
+
+            def set_value(_key, name, _reserved, _kind, value):
+                values[name] = value
+
+            fake_winreg = types.SimpleNamespace(
+                HKEY_CURRENT_USER=object(),
+                REG_SZ=1,
+                REG_DWORD=4,
+                CreateKey=lambda *_args: object(),
+                SetValueEx=set_value,
+                CloseKey=lambda _key: None,
+            )
+            with mock.patch.dict(sys.modules, {"winreg": fake_winreg}), \
+                    mock.patch.object(install.os, "name", "nt"), \
+                    mock.patch.object(install, "say"):
+                install.register_uninstall(types.SimpleNamespace(root=root))
+            self.assertEqual(values.get("DisplayIcon"), str(icon))
+            self.assertEqual(values.get("DisplayName"), "Jarvis Pilot")
 
 
 if __name__ == "__main__":

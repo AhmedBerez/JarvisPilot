@@ -6,11 +6,19 @@
 
 Source downloads launched with `Install Jarvis.cmd` are unsigned by default,
 so SmartScreen may show "Windows protected your PC". Click **More info ->
-Run anyway**. You can also unblock the downloaded folder first:
+Run anyway**. For fewer per-file warnings, right-click the downloaded ZIP ->
+**Properties -> Unblock** before extracting, or unblock the extracted folder:
 
 ```powershell
 Get-ChildItem -Recurse | Unblock-File
 ```
+
+The installer is per-user and needs no administrator rights. The compiled
+`JarvisPilotSetup.exe` launcher embeds an `asInvoker` manifest so Windows does
+not auto-elevate it, its entry points use `-ExecutionPolicy Bypass`, and
+`setup.ps1` clears Mark-of-the-Web from repository scripts after launch.
+Those steps address execution-policy and UAC blocks, not SmartScreen's
+publisher check.
 
 For a signed build, run `installer\sign-release.ps1` from the repository
 checkout (see the README). It creates `dist\JarvisPilot\JarvisPilotSetup.exe`
@@ -34,8 +42,9 @@ and timestamp still verify); tampering or a missing signature reports
 
 ### PowerShell says scripts are disabled
 
-`Install Jarvis.cmd` already uses `-ExecutionPolicy Bypass`. If you run
-`setup.ps1` directly, use:
+`Install Jarvis.cmd` and `JarvisPilotSetup.exe` already use
+`-ExecutionPolicy Bypass`, and `setup.ps1` clears Mark-of-the-Web from the
+repository's scripts after launch. If you run `setup.ps1` directly, use:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1

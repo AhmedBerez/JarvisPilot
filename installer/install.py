@@ -869,17 +869,18 @@ def install_shortcuts(plan: Plan, *, autostart: bool, desktop: bool) -> None:
     wake = plan.root / "wake"
     app_dir = plan.root / "app"
     start_menu = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Jarvis Pilot"
-    icon = str(plan.root / ".venv" / "Scripts" / "pythonw.exe")
+    app_icon = app_dir / "assets" / "jarvis.ico"
+    icon = str(app_icon if app_icon.is_file() else plan.root / ".venv" / "Scripts" / "pythonw.exe")
     shortcut(start_menu / "Jarvis.lnk", wake / "start-jarvis-wake.cmd",
              workdir=wake, style=7, description="Start Jarvis", icon=icon)
     shortcut(start_menu / "Stop Jarvis.lnk", wake / "stop-jarvis-wake.cmd",
-             workdir=wake, style=7, description="Stop Jarvis")
+             workdir=wake, style=7, description="Stop Jarvis", icon=icon)
     shortcut(start_menu / "Settings.lnk", plan.root / ".venv" / "Scripts" / "pythonw.exe",
              arguments=f'"{app_dir / "settings_app.py"}"',
              workdir=app_dir, style=7, description="Jarvis Pilot Settings", icon=icon)
     shortcut(start_menu / "Uninstall Jarvis Pilot.lnk", Path("powershell.exe"),
              arguments=f'-NoProfile -ExecutionPolicy Bypass -File "{plan.root / "uninstall.ps1"}"',
-             description="Uninstall Jarvis Pilot")
+             description="Uninstall Jarvis Pilot", icon=icon)
     say(f"  Start Menu: {start_menu}")
     if desktop:
         desktop_dir = known_folder("Desktop")
@@ -904,12 +905,15 @@ def register_uninstall(plan: Plan) -> None:
             winreg.HKEY_CURRENT_USER,
             r"Software\Microsoft\Windows\CurrentVersion\Uninstall\JarvisPilot",
         )
+        display_icon = plan.root / "app" / "assets" / "jarvis.ico"
+        if not display_icon.is_file():
+            display_icon = plan.root / ".venv" / "Scripts" / "pythonw.exe"
         values = {
             "DisplayName": "Jarvis Pilot",
             "DisplayVersion": VERSION,
             "Publisher": "Jarvis Pilot contributors",
             "InstallLocation": str(plan.root),
-            "DisplayIcon": str(plan.root / ".venv" / "Scripts" / "pythonw.exe"),
+            "DisplayIcon": str(display_icon),
             "UninstallString": f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{plan.root / "uninstall.ps1"}"',
             "QuietUninstallString": f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{plan.root / "uninstall.ps1"}" -Yes',
         }

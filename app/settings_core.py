@@ -1625,9 +1625,11 @@ class WindowsShortcutOps(ShortcutOps):
             "-Description",
             "Start Jarvis with Windows",
         ]
-        pythonw = paths.root / ".venv" / "Scripts" / "pythonw.exe"
-        if pythonw.is_file():
-            cmd += ["-IconLocation", str(pythonw)]
+        icon = paths.icon_file
+        if not icon.is_file():
+            icon = paths.root / ".venv" / "Scripts" / "pythonw.exe"
+        if icon.is_file():
+            cmd += ["-IconLocation", str(icon)]
         result = _run_hidden(cmd)
         if result.returncode != 0:
             raise OSError(
