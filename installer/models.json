@@ -1,0 +1,80 @@
+{
+  "upstream": {
+    "repo": "open-jarvis/OpenJarvis",
+    "commit": "a626c1b359cbcd989328f96556e0b53f86bd7ae2",
+    "sha256": "25895859c44f184659e4812d905b7b43335524f3cd19a92076724c10c66eda97",
+    "version": "1.0.5"
+  },
+  "models": {
+    "light": {
+      "tag": "qwen3.5:2b",
+      "vram_gb": 2.1,
+      "download_gb": 2.4,
+      "role": "everyday chat, tools, and vision"
+    },
+    "big": {
+      "tag": "qwen3.5:9b",
+      "vram_gb": 5.9,
+      "download_gb": 6.6,
+      "role": "hard reasoning and long tasks"
+    },
+    "vision": {
+      "tag": "qwen3.5:2b"
+    }
+  },
+  "tiers": [
+    {
+      "id": "cpu",
+      "label": "No NVIDIA GPU or under 4 GB VRAM",
+      "vram_min": 0,
+      "vram_max": 3.99,
+      "mode": "single",
+      "note": "Runs on the CPU. Everything works, but replies and screen vision are slower."
+    },
+    {
+      "id": "entry",
+      "label": "4-7 GB VRAM",
+      "vram_min": 4,
+      "vram_max": 7.99,
+      "mode": "single",
+      "note": "The 2B model fits with room left for the desktop and screen vision."
+    },
+    {
+      "id": "mid",
+      "label": "8-11 GB VRAM",
+      "vram_min": 8,
+      "vram_max": 11.99,
+      "mode": "single",
+      "note": "Single is the snappy default. The dual setup also fits; choose it explicitly if you want the 9B model for hard tasks."
+    },
+    {
+      "id": "high",
+      "label": "12+ GB VRAM",
+      "vram_min": 12,
+      "vram_max": 999,
+      "mode": "ask",
+      "note": "Dual keeps everyday replies fast and loads the 9B model only for hard tasks."
+    }
+  ],
+  "recommend": {
+    "dual_min_vram_gb": 12,
+    "dual_min_ram_gb": 16,
+    "single_if_ram_below_gb": 12
+  },
+  "runtime_deps": [
+    "faster-whisper>=1.2",
+    "openwakeword>=0.6",
+    "rapidocr-onnxruntime>=1.4",
+    "mss>=10",
+    "uiautomation>=2.0",
+    "pyautogui>=0.9.54",
+    "pynvml>=12",
+    "python-pptx>=1.0",
+    "python-docx>=1.2",
+    "openpyxl>=3.1",
+    "kokoro>=0.9",
+    "soundfile>=0.12",
+    "sounddevice>=0.5",
+    "playwright>=1.40"
+  ]
+}

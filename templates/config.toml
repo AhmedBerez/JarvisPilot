@@ -1,0 +1,54 @@
+[engine]
+default = "ollama"
+
+[engine.ollama]
+host = "http://localhost:11434"
+
+[engine.vllm]
+host = "http://127.0.0.1:11435"
+
+[intelligence]
+max_tokens = 512
+default_model = "__DEFAULT_MODEL__"
+preferred_engine = "vllm"
+
+[agent]
+default_agent = "native_react"
+max_turns = 6
+
+[tools]
+enabled = [
+  "shell_exec",
+  "file_read",
+  "file_write",
+  "web_search",
+  "code_interpreter",
+  "calculator",
+  "browser_navigate",
+  "browser_click",
+  "browser_type",
+  "browser_screenshot",
+  "browser_extract",
+  "browser_axtree",
+  "open_in_opera",
+  "open_app",
+  "close_app",
+  "custom_task",
+  "apply_patch",
+  "create_document",
+  "screen_click",
+]
+
+[analytics]
+enabled = false
+choice_recorded = true
+
+# Local voice I/O: faster-whisper STT + Kokoro TTS, no cloud backends.
+[speech]
+backend = "faster-whisper"
+model = "base"
+device = "cpu"
+compute_type = "int8"
+tts_backend = "kokoro"
+voice_id = "bm_george"
+voice_speed = 1.0

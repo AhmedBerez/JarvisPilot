@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Installer/benchmark output
+install-log.txt
+install-report.txt
+installer-error.log
+benchmark-report*.json
+benchmarks/*.json
+*.log
+
+# Secrets and local state
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+credentials*.json
+router_state.json
+screen_apps.json
+custom_tasks.json
+scheduler.db
+history.json
+
+# Signed release output (never commit builds)
+dist/
+
+# Captures and generated documents
+screen_captures/
+*.pptx
+*.docx
+*.xlsx
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store

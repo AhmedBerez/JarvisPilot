@@ -1,0 +1,27 @@
+Jarvis Pilot
+Copyright 2026 Jarvis Pilot contributors
+
+This product includes software developed by Open Jarvis Contributors
+(https://github.com/open-jarvis/OpenJarvis), licensed under the Apache
+License, Version 2.0.
+
+The upstream OpenJarvis base is not vendored in this repository. The
+installer downloads the pinned commit and applies the files in
+overlay/src/openjarvis/ at install time.
+
+Files under overlay/src/openjarvis/ are modified or added versions of
+OpenJarvis source files and remain licensed under Apache-2.0. Each file
+carries a header describing the change:
+
+  agents/native_react.py    bound tool observations to 4000 characters
+  speech/faster_whisper.py  VAD on by default, greedy decoding, no
+                            previous-text conditioning
+  tools/__init__.py         register five new tools
+  tools/browser.py          connect over CDP and recover closed pages
+  tools/create_document.py  new document-generation tool
+  tools/custom_task.py      new saved-task tool
+  tools/open_app.py         new app-launch tool
+  tools/open_in_opera.py    new Opera integration tool
+  tools/screen_click.py     new screen-click bridge tool
+
+The Apache License 2.0 text is included in LICENSE.
