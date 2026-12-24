@@ -473,6 +473,9 @@ def recommended_mode(tier: dict[str, Any], vram_gb: float, ram_gb: float) -> str
         return "single"
     if vram_gb >= rules["dual_min_vram_gb"] and ram_gb >= rules["dual_min_ram_gb"]:
         return "dual"
+    # For 4-7 GB GPUs, offer the medium (4B) model as a faster alternative
+    if 4 <= vram_gb < 8:
+        return "4b"
     return "single"
 
 
@@ -480,9 +483,19 @@ def models_for(mode: str, light: str | None = None, big: str | None = None) -> t
     if mode == "custom":
         return light or MODELS["models"]["light"]["tag"], big or light or MODELS["models"]["light"]["tag"]
     light_tag = MODELS["models"]["light"]["tag"]
+    if mode == "4b":
+        medium_tag = MODELS["models"]["medium"]["tag"]
+        return medium_tag, medium_tag
     if mode == "dual":
         return light_tag, MODELS["models"]["big"]["tag"]
     return light_tag, light_tag
+
+
+def models_for_vision(mode: str) -> str:
+    """Get vision model for a given mode."""
+    if mode in {"4b", "custom"}:
+        return MODELS["models"]["light"]["tag"]
+    return MODELS["models"]["vision"]["tag"]
 
 
 @dataclass
@@ -500,7 +513,9 @@ class Plan:
 
     @property
     def models(self) -> list[str]:
-        return [self.light] if self.mode == "single" else [self.light, self.big]
+        if self.mode == "single" or not self.big or self.big == self.light:
+            return [self.light]
+        return [self.light, self.big]
 
 
 def default_config_home() -> Path:
@@ -528,12 +543,17 @@ def build_plan(
     light, big = models_for(mode, custom_light, custom_big)
     models_gb = sum(
         MODELS["models"][key]["download_gb"]
-        for key in ("light", "big")
+        for key in ("light", "medium", "big")
         if MODELS["models"][key]["tag"] in {light, big}
     )
     estimate = (0.0 if args.skip_deps else 5.0) + (0.0 if args.skip_models else models_gb) + 1.0
     root = Path(args.root).expanduser().resolve() if args.root else DEFAULT_ROOT
     config_home = Path(args.config_home).expanduser().resolve() if args.config_home else default_config_home()
+    default_vision = (
+        light
+        if mode in {"4b", "custom"}
+        else MODELS["models"]["vision"]["tag"]
+    )
     return Plan(
         specs=specs,
         tier=tier,
@@ -541,7 +561,7 @@ def build_plan(
         mode=mode,
         light=light,
         big=big,
-        vision=custom_vision or MODELS["models"]["vision"]["tag"],
+        vision=custom_vision or default_vision,
         root=root,
         config_home=config_home,
         estimated_disk_gb=round(estimate, 1),
@@ -551,25 +571,29 @@ def build_plan(
 def ask_mode(tier: dict[str, Any], recommended: str, specs: Specs) -> str:
     say()
     say(f"  GPU: {specs.gpu_name} ({specs.vram_gb:.1f} GB VRAM), RAM: {specs.ram_gb:.1f} GB")
+    light_tag = MODELS['models']['light']['tag']
+    medium_tag = MODELS['models']['medium']['tag']
+    big_tag = MODELS['models']['big']['tag']
     say("  Which local model setup do you want?")
-    say(f"    1) Dual   - {MODELS['models']['light']['tag']} + {MODELS['models']['big']['tag']}")
+    say(f"    1) Dual   - {light_tag} + {big_tag}")
     say("               Fast everyday replies, 9B model only for hard tasks.")
-    say(f"    2) Single - {MODELS['models']['light']['tag']} only")
+    say(f"    2) Single - {light_tag} only")
     say("               Smallest download and lowest VRAM/RAM use.")
-    say("    3) Custom - enter your own Ollama model tags (single or dual).")
-    default = 1 if recommended == "dual" else 2
+    if specs.vram_gb >= 4:
+        say(f"    3) Medium - {medium_tag} + {medium_tag}")
+        say("         Faster everyday replies than single 2B, cheaper than dual.")
+        default = "4" if recommended == "4b" else 1
+    elif tier['mode'] == "single":
+        default = 2
+    else:
+        default = 1
     try:
-        answer = input(f"  Choose 1, 2 or 3 [default {default}]: ").strip()
+        answer = input(f"  Choose 1-4 [default {default}]: ").strip()
     except EOFError:
         answer = ""
     if not answer:
         answer = str(default)
-    if answer == "3":
-        return "custom"
-    if answer not in {"1", "2"}:
-        say("  Unrecognized choice; using the recommendation.")
-        answer = str(default)
-    return "dual" if answer == "1" else "single"
+    return "custom" if answer == "3" else "dual" if answer == "1" else "4b" if answer == "2" else "single"
 
 
 def ask_custom_models() -> tuple[str, str | None, str]:

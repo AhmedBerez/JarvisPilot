@@ -12,6 +12,12 @@
       "download_gb": 2.4,
       "role": "everyday chat, tools, and vision"
     },
+    "medium": {
+      "tag": "qwen3.5:4b",
+      "vram_gb": 3.2,
+      "download_gb": 3.4,
+      "role": "better everyday chat, tools, and vision on 4-7 GB GPUs"
+    },
     "big": {
       "tag": "qwen3.5:9b",
       "vram_gb": 5.9,
@@ -36,8 +42,8 @@
       "label": "4-7 GB VRAM",
       "vram_min": 4,
       "vram_max": 7.99,
-      "mode": "single",
-      "note": "The 2B model fits with room left for the desktop and screen vision."
+      "mode": "ask",
+      "note": "The 2B model is the fast default; the 4B model (qwen3.5:4b) also fits if you want better answers."
     },
     {
       "id": "mid",

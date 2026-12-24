@@ -45,13 +45,17 @@ class TierTests(unittest.TestCase):
     def test_recommendation(self) -> None:
         high = install.choose_tier(12)
         self.assertEqual(install.recommended_mode(high, 12, 32), "dual")
-        self.assertEqual(install.recommended_mode(high, 12, 8), "single")
-        self.assertEqual(install.recommended_mode(install.choose_tier(8), 8, 32), "single")
-        self.assertEqual(install.recommended_mode(install.choose_tier(0), 0, 32), "single")
+        mid = install.choose_tier(8)
+        self.assertEqual(install.recommended_mode(mid, 8, 32), "single")
+        entry = install.choose_tier(4)
+        self.assertEqual(install.recommended_mode(entry, 4, 16), "4b")
+        cpu = install.choose_tier(0)
+        self.assertEqual(install.recommended_mode(cpu, 0, 32), "single")
 
     def test_models_for_mode(self) -> None:
         self.assertEqual(install.models_for("single"), ("qwen3.5:2b", "qwen3.5:2b"))
         self.assertEqual(install.models_for("dual"), ("qwen3.5:2b", "qwen3.5:9b"))
+        self.assertEqual(install.models_for("4b"), (install.MODELS["models"]["medium"]["tag"], install.MODELS["models"]["medium"]["tag"]))
 
     def test_parse_nvidia_smi(self) -> None:
         text = "NVIDIA GeForce RTX 3060, 12288\nNVIDIA GeForce RTX 4090, 24564\n"
