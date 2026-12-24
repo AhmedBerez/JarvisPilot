@@ -202,8 +202,8 @@ default:
 | Detected GPU | Default | Choice |
 | --- | --- | --- |
 | No NVIDIA GPU, or under 4 GB VRAM | Single `qwen3.5:2b` (CPU) | - |
-| 4-7 GB VRAM | Single `qwen3.5:2b` | - |
-| 8-11 GB VRAM | Single `qwen3.5:2b` | Dual available with `-Models dual` |
+| 4-7 GB VRAM | **Single qwen3.5:4b** | -Models single/dual/custom |
+| 8-11 GB VRAM | Single `qwen3.5:2b` | Dual available with `-Models dual` or single |
 | 12 GB+ VRAM | **Asks** | Dual `2b + 9b` (recommended) or single `2b` |
 
 If system RAM is below 12 GB, the installer recommends single even on a large
