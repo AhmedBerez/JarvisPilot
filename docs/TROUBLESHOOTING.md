@@ -397,6 +397,48 @@ not support self-bots.
 Commands: `open project <name>`, `open project <name> in <IDE>`,
 `open workspace in <IDE>`.
 
+## Custom API and model (Settings → Models → Custom API & model)
+
+### "Use my custom API & model" is on but requests still fail
+
+1. Open **Settings → Models → Custom API & model** and confirm the base URL,
+   model name, and whether a key is expected.
+2. Check `http://127.0.0.1:11435/health`. It reports
+   `custom_api.enabled`, `custom_api.configured`, `custom_api.key_present`,
+   `custom_api.key_source`, and `custom_api.model` — but never the key value.
+   The config may be invalid even if the flag is on.
+3. If your provider requires authentication, clear and re-enter the API key,
+   then click **Save & Restart Jarvis**. After any failure the custom provider
+   is skipped for 60 seconds before it is retried (cooldown).
+4. Confirm the model ID matches your provider exactly (for example
+   `gpt-4o-mini`, `deepseek-chat`, `llama-3.3-70b-versatile`). Names must be
+   1–120 chars: letters, digits, and `. _ : / @ + -`, starting with a letter
+   or digit.
+
+### URL and key rules
+
+- The base URL must use `https://`. Plain `http://` is accepted only for
+  `http://localhost`, `http://127.0.0.1`, and `http://[::1]`. Usernames,
+  passwords, query strings, and `#` fragments are rejected.
+- The key is optional for local servers without authentication. It is stored
+  atomically in `%USERPROFILE%\.openjarvis\custom_api_key.json` with
+  owner-only permissions; it is never written to `integrations.json`, logs,
+  or replies. Use **Clear key** to delete it.
+- Env overrides take precedence over saved values:
+  `JARVIS_CUSTOM_API_ENABLED`, `JARVIS_CUSTOM_API_BASE_URL`,
+  `JARVIS_CUSTOM_API_MODEL`, `JARVIS_CUSTOM_API_KEY` (also read from `.env`).
+
+### Routing behavior
+
+- Custom API is tried **first** whenever switched on, even when cloud tiers
+  are off. It does not require the internet connectivity probe, so local
+  servers work offline.
+- On failure (timeout, connection error, HTTP error, invalid response), Jarvis
+  falls back to local Ollama; with **Enable cloud tiers** also on, Gemini and
+  then OpenRouter are tried before local.
+- **Local-only mode** (`go local`) wins over everything remote: custom API and
+  cloud tiers are both skipped until you say "go online".
+
 ## Cloud tiers
 
 The default is local-only. Cloud tiers stay dormant unless you set

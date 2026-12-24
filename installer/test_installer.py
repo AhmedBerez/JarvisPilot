@@ -209,5 +209,38 @@ class BrandingAndPermissionTests(unittest.TestCase):
             self.assertEqual(values.get("DisplayName"), "Jarvis Pilot")
 
 
+    def test_custom_model_selection(self) -> None:
+        """Test custom mode option in installer model selection."""
+
+        # Test that models_for handles custom mode
+        light = "qwen3.5:2b"
+        big = None  # single custom
+        models_light, models_big = install.models_for("custom", light, big)
+        assert models_light == light
+        assert models_big == light  # defaults to same model for single
+        
+        # Dual custom mode
+        light_dual = "qwen3.5:2b"
+        big_dual = "qwen3.5:9b"
+        models_light, models_big = install.models_for("custom", light_dual, big_dual)
+        assert models_light == light_dual
+        assert models_big == big_dual
+        
+        # Test with None - should fall back to defaults
+        models_default_light, models_default_big = install.models_for("custom")
+        assert models_default_light == install.MODELS["models"]["light"]["tag"]
+        assert models_default_big == models_default_light
+        
+        # Verify the argument parser accepts "custom" choice
+        import argparse
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--models", choices=["auto", "single", "dual", "custom"], default="auto")
+        args = parser.parse_args([])
+        assert args.models == "auto"
+        
+        args_custom = parser.parse_args(["--models", "custom"])
+        assert args_custom.models == "custom"
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -29,13 +29,13 @@ CPU-only machines).
 | `doc_builder.py` | Phase 3 background `.pptx`/`.docx`/`.xlsx`/code generation in the workspace (python-pptx/python-docx/openpyxl), no GUI apps opened. |
 | `git_workflow.py` | Phase 3 Git/GitHub helper: secret scan + `.gitignore` defaults, Tier-2 repo create/push (never force-push), lint/compile/test checks. |
 | `screen_click.py` | Phase 3 dual-monitor scan & click: per-monitor DPI-aware `mss` capture (negative offsets), UIA + RapidOCR candidates, numbered overlays, Ollama vision fallback with immediate unload, Tier-3 destructive gate, blocked in Game Mode. Phase 4 routes vision through `llm_router.py` first. |
-| `llm_router.py` | Phase 4 hybrid router on 127.0.0.1:11435. Phase 5 default is 100% local two-model: Tier 1 `qwen3.5:2b` (think off, keep-alive 10m / 0 in-game) for everyday chat/tools/vision, Tier 2 `qwen3.5:9b` (think on, keep-alive 60s) only for big tasks; cloud chain (Gemini → OpenRouter) behind `JARVIS_CLOUD_TIERS=1`. Keys only from env/.env (never logged). |
+| `llm_router.py` | Phase 4 hybrid router on 127.0.0.1:11435. Phase 5 default is 100% local two-model: Tier 1 `qwen3.5:2b` (think off, keep-alive 10m / 0 in-game) for everyday chat/tools/vision, Tier 2 `qwen3.5:9b` (think on, keep-alive 60s) only for big tasks. Custom provider (user-supplied OpenAI-compatible API/model, Settings → Models) is tried first when switched on, ahead of local and cloud. Cloud chain (Gemini → OpenRouter) behind `JARVIS_CLOUD_TIERS=1`. Keys only from env/.env/private file (never logged). |
 | `test_phase1.py` | 26 non-blocking tests (Phase 1 + regression). |
 | `test_phase2.py` | 36 non-blocking tests (permissions, process manager, automator, router + worker wiring, `custom_task` tool). |
 | `test_phase3.py` | 33 non-blocking tests (doc builder, git workflow, screen click, automator/router Phase 3 steps, `create_document` tool, optimizer check). |
-| `test_phase4.py` | 23 non-blocking tests (env detection without leaking keys, state persistence, simulated cloud failover behind `JARVIS_CLOUD_TIERS=1`, HTTP smoke, voice toggles, Phase 4B optimizations). |
+| `test_phase4.py` | 34 non-blocking tests (env detection without leaking keys, state persistence, simulated cloud failover behind `JARVIS_CLOUD_TIERS=1`, HTTP smoke, voice toggles, Phase 4B optimizations, custom provider routing/failover/cooldown). |
 | `test_phase5.py` | 18 non-blocking tests (two-model routing: light default, big-task triggers, in-game 9b block + unload, vision stays light, big/fast voice toggles, app scan, light-model override). |
-| `test_settings.py` | 53 non-blocking tests (settings defaults/validation, env + TOML persistence with temp home, Spotify/IDE/Discord connection helpers, token privacy, Tk smoke test). |
+| `test_settings.py` | 62 non-blocking tests (settings defaults/validation, env + TOML persistence with temp home, Spotify/IDE/Discord connection helpers, token privacy, custom API/model validation and key helpers, Tk smoke test). |
 | `test_discord_rpc.py` | 114 non-blocking tests (RPC framing/transports/client, OAuth PKCE, bot client + token helpers, bridge broker/HTTP server/CLI, integration wrappers, Discord voice/chat matchers, friendly errors). |
 
 ## Integration
@@ -238,7 +238,7 @@ powershell -File .\goodnight.ps1 -DryRun
 ```
 
 All seven suites together (`test_phase1` … `test_phase5`, `test_settings`,
-`test_discord_rpc`) are 303 tests and run from the app folder with
+`test_discord_rpc`) are 323 tests and run from the app folder with
 `& $py -m unittest test_phase1 test_phase2 test_phase3 test_phase4 test_phase5 test_settings test_discord_rpc`.
 
 `JARVIS_GOODNIGHT_DRYRUN=1` makes voice good-night use the preview path.

@@ -1,22 +1,31 @@
-"""Hybrid LLM/vision router for Jarvis Phase 4.
+"""Hybrid LLM/vision router for Jarvis.
 
 A lightweight OpenAI-compatible proxy on 127.0.0.1 that both OpenJarvis
 (via its OpenAI-compatible engine pointed at this router) and
-``screen_click.py`` vision calls go through.  Failover chain:
+``screen_click.py`` vision calls go through.  Routing order:
 
-  Tier 0  local_only state (``~/.openjarvis/router_state.json``) or no
-          internet (cached 1.5 s TCP probe, 10 s TTL) -> straight to Tier 3
-  Tier 1  ``gemini-3.8-flash`` via Google's OpenAI-compatible endpoint
-          (``GEMINI_API_KEY``, 5 s timeout, reasoning low, never minimal)
-  Tier 2  ``google/gemma-4-31b-it:free`` via OpenRouter
-          (``OPENROUTER_API_KEY``) on Tier‑1 failure / 429 / 5xx
-  Tier 3  local Ollama ``qwen3.5:9b`` (vision: the configured vision model),
-          ``think: false``, vision requests unloaded immediately
-          (``keep_alive=0``) and blocked while a game is active.
+  Local-only  ``~/.openjarvis/router_state.json`` local_only state skips
+              every remote provider.
+  Custom      user-supplied OpenAI-compatible API and model configured in
+              Settings (``integrations.json`` + private ``custom_api_key.json``),
+              tried first whenever switched on (unless local-only is active).
+              Works for localhost endpoints without an internet probe.
+  Tier 1      ``gemini-3.8-flash`` via Google's OpenAI-compatible endpoint
+              (``GEMINI_API_KEY``, 5 s timeout, reasoning low, never minimal)
+  Tier 2      ``google/gemma-4-31b-it:free`` via OpenRouter
+              (``OPENROUTER_API_KEY``) on Tier-1 failure / 429 / 5xx
+              Tiers 1-2 stay dormant unless ``JARVIS_CLOUD_TIERS=1`` and the
+              cached internet probe (1.5 s TCP, 10 s TTL) succeeds.
+  Local       default 100% local two-model routing: ``qwen3.5:2b`` for
+              everyday chat/tools/vision and ``qwen3.5:9b`` for hard tasks.
+              With cloud tiers enabled, failures fall back to Ollama
+              ``qwen3.5:9b`` (vision: the configured vision model), blocked
+              while a game is active.
 
-Secrets are read only from environment variables or an untracked ``.env``
-(``$JARVIS_ENV_FILE``, ``~/.openjarvis/.env``, ``~/JarvisWorkspace/.env``)
-and are never logged, returned, or spoken by this module.
+Secrets are read from environment variables, an untracked ``.env``
+(``$JARVIS_ENV_FILE``, ``~/.openjarvis/.env``, ``~/JarvisWorkspace/.env``),
+or the owner-only ``custom_api_key.json`` private file, and are never logged,
+returned, or spoken by this module.
 """
 
 from __future__ import annotations
@@ -46,6 +55,10 @@ OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OLLAMA_DEFAULT_MODEL = "qwen3.5:9b"
 VISION_DEFAULT_MODEL = "qwen2.5vl:7b"
+CUSTOM_PROVIDER = "custom"
+_CUSTOM_TIMEOUT = 20.0
+_CUSTOM_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$")
+_CUSTOM_DOTENV_KEY = "JARVIS_CUSTOM_API_KEY"
 _GEMINI_TIMEOUT = 5.0
 _OPENROUTER_TIMEOUT = 10.0
 _PROBE_TTL = 10.0
@@ -264,7 +277,7 @@ def _read_dotenv() -> dict[str, str]:
                         continue
                     name, _, value = line.partition("=")
                     name = name.strip().removeprefix("export ").strip()
-                    if name in {"GEMINI_API_KEY", "OPENROUTER_API_KEY"}:
+                    if name in {"GEMINI_API_KEY", "OPENROUTER_API_KEY", _CUSTOM_DOTENV_KEY}:
                         parsed[name] = value.strip().strip('"').strip("'")
                 _DOTENV_CACHE[key] = (signature, parsed)
         except OSError:
@@ -277,17 +290,37 @@ def _read_dotenv() -> dict[str, str]:
     return values
 
 
+def _read_custom_key_file() -> str:
+    """Read the custom API key from the owner-only private JSON file."""
+    try:
+        payload = json.loads(
+            (config_root() / "custom_api_key.json").read_text(encoding="utf-8")
+        )
+        if isinstance(payload, dict):
+            return str(payload.get("api_key") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
 def get_api_keys() -> dict[str, dict[str, Any]]:
     """Presence/source report per provider.  Secret values are returned too
     (for internal callers only) — never log or serialize this dict."""
     file_values = _read_dotenv()
     report: dict[str, dict[str, Any]] = {}
-    for provider, env_name in (("gemini", "GEMINI_API_KEY"), ("openrouter", "OPENROUTER_API_KEY")):
+    for provider, env_name in (
+        ("gemini", "GEMINI_API_KEY"),
+        ("openrouter", "OPENROUTER_API_KEY"),
+        ("custom", _CUSTOM_DOTENV_KEY),
+    ):
         env_value = os.environ.get(env_name, "").strip()
+        file_value = _read_custom_key_file() if provider == "custom" else ""
         if env_value:
             report[provider] = {"present": True, "source": "env", "value": env_value}
         elif file_values.get(env_name):
             report[provider] = {"present": True, "source": "dotenv", "value": file_values[env_name]}
+        elif file_value:
+            report[provider] = {"present": True, "source": "file", "value": file_value}
         else:
             report[provider] = {"present": False, "source": "missing", "value": None}
     return report
@@ -329,16 +362,20 @@ def provision_env_file(path: str | Path | None = None) -> dict[str, Any]:
     existing = _read_dotenv()
     found: dict[str, str] = {}
     written: list[str] = []
-    for env_name in ("GEMINI_API_KEY", "OPENROUTER_API_KEY"):
+    dotenv_names = (
+        ("GEMINI_API_KEY", "gemini"),
+        ("OPENROUTER_API_KEY", "openrouter"),
+        (_CUSTOM_DOTENV_KEY, "custom"),
+    )
+    for env_name, report_name in dotenv_names:
         value = os.environ.get(env_name, "").strip() or _registry_env_value(env_name) or existing.get(env_name, "")
-        report_name = "gemini" if env_name.startswith("GEMINI") else "openrouter"
         if value:
             found[report_name] = "env/registry/file"
             written.append(env_name)
             existing[env_name] = value
     if written:
         target.parent.mkdir(parents=True, exist_ok=True)
-        body = "".join(f"{name}={existing[name]}\n" for name in ("GEMINI_API_KEY", "OPENROUTER_API_KEY") if existing.get(name))
+        body = "".join(f"{name}={existing[name]}\n" for name, _report in dotenv_names if existing.get(name))
         with _STATE_WRITE_LOCK:
             _atomic_write_text(target, body, private=True)
     # Keep .env out of any repo rooted at the config dir.
@@ -426,6 +463,114 @@ def _vision_local_model() -> str:
     return VISION_DEFAULT_MODEL
 
 
+def _valid_custom_base_url(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text or len(text) > 400 or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return False
+    try:
+        from urllib.parse import urlparse
+
+        parsed = urlparse(text)
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except Exception:
+        return False
+    if parsed.scheme not in {"http", "https"} or not host:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.query or parsed.fragment:
+        return False
+    if parsed.scheme == "http" and host not in {"127.0.0.1", "localhost", "::1"}:
+        return False
+    if port is not None and not (1 <= port <= 65535):
+        return False
+    return True
+
+
+def custom_chat_endpoint(base_url: str) -> str:
+    """Turn a base URL (for example https://host/v1) into a chat URL."""
+    base = str(base_url or "").strip().rstrip("/")
+    if not base:
+        return ""
+    if base.endswith("/chat/completions"):
+        return base
+    return base + "/chat/completions"
+
+
+def _read_integrations_file() -> dict[str, Any]:
+    try:
+        payload = json.loads(
+            (config_root() / "integrations.json").read_text(encoding="utf-8")
+        )
+        return payload if isinstance(payload, dict) else {}
+    except Exception:
+        return {}
+
+
+def _custom_enabled_flag(integrations: dict[str, Any]) -> bool:
+    raw = os.environ.get("JARVIS_CUSTOM_API_ENABLED")
+    if raw is not None and str(raw).strip():
+        return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+    value = integrations.get("custom_api_enabled")
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _custom_provider_config() -> dict[str, Any]:
+    """Resolve the user's custom OpenAI-compatible API settings.
+
+    Internal only: the returned dict contains the API key for outbound calls.
+    Use ``custom_provider_status()`` for anything logged or returned over HTTP.
+    """
+    integrations = _read_integrations_file()
+    base_url = (
+        os.environ.get("JARVIS_CUSTOM_API_BASE_URL", "").strip()
+        or str(integrations.get("custom_api_base_url") or "").strip()
+    )
+    model = (
+        os.environ.get("JARVIS_CUSTOM_API_MODEL", "").strip()
+        or str(integrations.get("custom_api_model") or "").strip()
+    )
+    key_info = get_api_keys().get("custom") or {}
+    configured = bool(
+        base_url
+        and model
+        and _valid_custom_base_url(base_url)
+        and _CUSTOM_MODEL_RE.match(model)
+    )
+    return {
+        "enabled": _custom_enabled_flag(integrations),
+        "base_url": base_url,
+        "model": model,
+        "configured": configured,
+        "endpoint": custom_chat_endpoint(base_url) if configured else "",
+        "api_key": key_info.get("value") if key_info.get("present") else None,
+        "key_source": key_info.get("source") or "missing",
+    }
+
+
+def custom_provider_status() -> dict[str, Any]:
+    """Safe-to-log custom provider summary (never includes the API key)."""
+    cfg = _custom_provider_config()
+    configured = bool(cfg["configured"])
+    return {
+        "enabled": bool(cfg["enabled"]),
+        "configured": configured,
+        "model": cfg["model"] if configured else "",
+        "key_present": bool(cfg.get("api_key")),
+        "key_source": cfg.get("key_source") or "missing",
+    }
+
+
+def _custom_model_name() -> str:
+    cfg = _custom_provider_config()
+    if cfg["enabled"] and cfg["configured"]:
+        return str(cfg["model"])
+    return ""
+
+
 def _post_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeout: float) -> dict[str, Any]:
     body = json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **headers}, method="POST")
@@ -457,6 +602,38 @@ def _normalize_cloud_response(data: dict[str, Any], model_used: str) -> dict[str
         "choices": choices,
         "usage": data.get("usage") or {},
     }
+
+
+def _call_custom(
+    messages, tools, *,
+    max_tokens=None, temperature=None, timeout=_CUSTOM_TIMEOUT,
+):
+    """Call the user's own OpenAI-compatible chat completions API."""
+    cfg = _custom_provider_config()
+    if not cfg["configured"] or not cfg["base_url"] or not cfg["model"]:
+        raise RouterUpstreamError("custom API not configured", tier=CUSTOM_PROVIDER)
+    payload: dict[str, Any] = {
+        "model": cfg["model"],
+        "messages": messages,
+        "stream": False,
+    }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    if max_tokens:
+        payload["max_tokens"] = int(max_tokens)
+    if temperature is not None:
+        payload["temperature"] = temperature
+    headers: dict[str, str] = {}
+    key = cfg.get("api_key")
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        data = _post_json(str(cfg["endpoint"]), payload, headers, timeout)
+        return _normalize_cloud_response(data, str(cfg["model"]))
+    except RouterUpstreamError as exc:
+        exc.tier = CUSTOM_PROVIDER
+        raise
 
 
 def _call_gemini(messages, tools, *, reasoning="low", max_tokens=None, temperature=None, timeout=_GEMINI_TIMEOUT):
@@ -655,19 +832,19 @@ def _has_images(messages: list[dict[str, Any]]) -> bool:
     return False
 
 
-_TIER_COOLDOWNS: dict[int, float] = {}
+_TIER_COOLDOWNS: dict[Any, float] = {}
 
 
 def _reset_cooldowns() -> None:
     _TIER_COOLDOWNS.clear()
 
 
-def _cooldown_active(tier: int) -> bool:
+def _cooldown_active(tier: Any) -> bool:
     until = _TIER_COOLDOWNS.get(tier)
     return until is not None and time.monotonic() < until
 
 
-def _trip_cooldown(tier: int, exc: RouterUpstreamError) -> None:
+def _trip_cooldown(tier: Any, exc: RouterUpstreamError) -> None:
     seconds = 300.0 if exc.status in {401, 403} else 60.0
     _TIER_COOLDOWNS[tier] = time.monotonic() + seconds
 
@@ -819,9 +996,52 @@ def route_chat(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]
             or str(payload.get("task_type", "")).lower() in {"coding", "debugging", "deep", "code"}
         ) else "low"
     attempts: list[dict[str, Any]] = []
+    # Optional user-supplied API/model: tried first whenever the user switched
+    # it on, even with the built-in cloud tiers off.  It is not gated on the
+    # Google connectivity probe so local/custom endpoints keep working offline.
+    # The local_only override still wins and skips every remote provider.
     local_only = _is_local_only()
     cloud_enabled = os.environ.get("JARVIS_CLOUD_TIERS", "").strip().lower() in {"1", "true", "yes"}
-    online = cloud_enabled and not local_only and internet_available()
+    if not local_only:
+        custom_cfg = _custom_provider_config()
+        if custom_cfg["enabled"]:
+            custom_model = str(custom_cfg["model"] or CUSTOM_PROVIDER)
+            if not custom_cfg["configured"]:
+                attempts.append({
+                    "tier": CUSTOM_PROVIDER, "provider": CUSTOM_PROVIDER,
+                    "model": custom_model, "status": "skipped_missing_config",
+                })
+            elif _cooldown_active(CUSTOM_PROVIDER):
+                attempts.append({
+                    "tier": CUSTOM_PROVIDER, "provider": CUSTOM_PROVIDER,
+                    "model": custom_model, "status": "skipped_cooldown",
+                })
+            else:
+                try:
+                    response = _call_custom(
+                        messages, tools,
+                        max_tokens=max_tokens, temperature=temperature,
+                    )
+                    attempts.append({
+                        "tier": CUSTOM_PROVIDER, "provider": CUSTOM_PROVIDER,
+                        "model": custom_model, "status": "ok",
+                    })
+                    _TIER_COOLDOWNS.pop(CUSTOM_PROVIDER, None)
+                    response["router"] = {
+                        "tier": CUSTOM_PROVIDER, "provider": CUSTOM_PROVIDER,
+                        "model": custom_model, "attempts": attempts,
+                    }
+                    return response, response["router"]
+                except RouterUpstreamError as exc:
+                    # Keep the custom provider's short cooldown (60 s) so a
+                    # corrected key/URL in Settings takes effect quickly,
+                    # including when the user saves without restarting.
+                    _TIER_COOLDOWNS[CUSTOM_PROVIDER] = time.monotonic() + 60.0
+                    attempts.append({
+                        "tier": CUSTOM_PROVIDER, "provider": CUSTOM_PROVIDER,
+                        "model": custom_model, "status": exc.status or "error",
+                        "error": str(exc)[:160],
+                    })
 
     # Phase 5 default: 100% local two-model routing.  The Phase 4 cloud
     # chain (Gemini -> OpenRouter -> local) remains available behind
@@ -830,6 +1050,8 @@ def route_chat(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]
         return _route_local_two_model(
             messages, tools, vision=vision, payload=payload, attempts=attempts
         )
+
+    online = cloud_enabled and not local_only and internet_available()
     keys = get_api_keys() if online else {}
 
     if online and keys["gemini"]["present"] and not _cooldown_active(1):
@@ -891,7 +1113,7 @@ def route_chat(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]
 
 
 def _models_payload() -> dict[str, Any]:
-    ids = [_light_model_name(), _heavy_model_name(), GEMINI_MODEL, OPENROUTER_MODEL, _local_model_name(), _vision_local_model(), "jarvis-auto"]
+    ids = [_light_model_name(), _heavy_model_name(), GEMINI_MODEL, OPENROUTER_MODEL, _custom_model_name(), _local_model_name(), _vision_local_model(), "jarvis-auto"]
     seen: list[str] = []
     for model in ids:
         if model and model not in seen:
@@ -959,6 +1181,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(403, {"error": {"message": "forbidden host", "type": "invalid_request_error"}})
             return
         if self.path in {"/health", "/v1/health", "/"}:
+            custom = custom_provider_status()
+            models = [_light_model_name(), _heavy_model_name(), GEMINI_MODEL, OPENROUTER_MODEL]
+            if custom["enabled"] and custom["configured"] and custom["model"]:
+                models.append(custom["model"])
             self._send_json(200, {
                 "ok": True,
                 "local_only": _is_local_only(),
@@ -966,12 +1192,13 @@ class _Handler(BaseHTTPRequestHandler):
                 "cloud_enabled": os.environ.get("JARVIS_CLOUD_TIERS", "").strip().lower() in {"1", "true", "yes"},
                 "internet": _cached_internet_available(),
                 "keys": key_status(),
-                "models": [_light_model_name(), _heavy_model_name(), GEMINI_MODEL, OPENROUTER_MODEL],
+                "custom_api": custom,
+                "models": models,
             })
         elif self.path == "/v1/models":
             self._send_json(200, _models_payload())
         elif self.path == "/router/state":
-            self._send_json(200, {"local_only": _is_local_only(), "keys": key_status()})
+            self._send_json(200, {"local_only": _is_local_only(), "keys": key_status(), "custom_api": custom_provider_status()})
         else:
             self._send_json(404, {"error": {"message": "not found", "type": "invalid_request_error"}})
 
@@ -1125,7 +1352,8 @@ def _main() -> int:
             "local_only": _is_local_only(),
             "internet": internet_available(),
             "keys": key_status(),
-            "models": [GEMINI_MODEL, OPENROUTER_MODEL, _local_model_name()],
+            "custom_api": custom_provider_status(),
+            "models": [GEMINI_MODEL, OPENROUTER_MODEL, _custom_model_name(), _local_model_name()],
             "base_url": router_base_url(),
             "running": health(timeout=1.0),
         }

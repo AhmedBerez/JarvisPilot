@@ -11,7 +11,7 @@ and LLM router read:
   * capability switches (shell, files, apps, screen, web, power, integrations)
   * Spotify, Discord and coding-IDE integrations
   * everyday / reasoning / screen-vision models
-  * optional cloud fallback and local-only mode
+  * optional custom OpenAI-compatible API/model and cloud fallback
   * start with Windows, worker idle timeout, good-night dry run
   * start / stop / restart Jarvis, live service status, system check
 
@@ -184,7 +184,9 @@ class SettingsApp(tk.Tk):
         self._slider_labels: dict[str, tk.Label] = {}
         self._check_button: tk.Button | None = None
         self._key_label: tk.Label | None = None
+        self._custom_key_label: tk.Label | None = None
         self._models_info: tk.Label | None = None
+        self._custom_api_key_saved = core.custom_api_key_present(paths)
         self._output: tk.Text | None = None
         self._nav: dict[str, NavItem] = {}
         self._pages: dict[str, ScrollArea] = {}
@@ -333,6 +335,11 @@ class SettingsApp(tk.Tk):
         # Write-only: never loaded from disk and never part of _collect().
         self.var_discord_bot_token = tk.StringVar(value="")
         self.var_discord_default_guild = tk.StringVar(value="")
+        # Custom OpenAI-compatible API & model (key is write-only like above)
+        self.var_custom_api_enabled = tk.BooleanVar(value=False)
+        self.var_custom_api_base_url = tk.StringVar(value="")
+        self.var_custom_api_model = tk.StringVar(value="")
+        self.var_custom_api_key = tk.StringVar(value="")
         self.var_ide_enabled = tk.BooleanVar(value=True)
         self.var_default_ide = tk.StringVar(value=core.ide_label(core.DEFAULT_IDE))
         self.var_custom_ide_name = tk.StringVar(value="")
@@ -368,6 +375,9 @@ class SettingsApp(tk.Tk):
             self.var_discord_client_id,
             self.var_discord_bot_enabled,
             self.var_discord_default_guild,
+            self.var_custom_api_enabled,
+            self.var_custom_api_base_url,
+            self.var_custom_api_model,
             self.var_ide_enabled,
             self.var_default_ide,
             self.var_custom_ide_name,
@@ -1639,7 +1649,8 @@ class SettingsApp(tk.Tk):
         self._page_header(
             parent,
             "Models",
-            "Choose which local Ollama model handles each kind of request. Everything runs on this PC.",
+            "Choose which local Ollama model handles each kind of request, or add your own "
+            "OpenAI-compatible API and model.",
         )
         outer, inner = make_card(parent)
         outer.pack(fill="x", padx=28, pady=(14, 0))
@@ -1702,6 +1713,66 @@ class SettingsApp(tk.Tk):
         )
         self._models_info.grid(row=7, column=0, sticky="w", pady=(12, 0))
 
+        # Custom OpenAI-compatible API & model
+        outer_custom, inner_custom = make_card(parent)
+        outer_custom.pack(fill="x", padx=28, pady=(16, 0))
+        inner_custom.grid_columnconfigure(0, weight=1)
+        self._section_label(inner_custom, "Custom API & model (optional)").grid(
+            row=0, column=0, sticky="w", pady=(0, 12)
+        )
+        self._toggle_row(
+            inner_custom, 1,
+            title="Use my custom API & model",
+            hint="Connect any OpenAI-compatible chat completions API (OpenAI, Groq, "
+            "DeepSeek, OpenRouter, LM Studio, vLLM, and others). When switched on, Jarvis "
+            "sends chat requests to your API and falls back to local Ollama only if it fails. "
+            "Turn on cloud tiers below to also allow Gemini and OpenRouter fallback.",
+            variable=self.var_custom_api_enabled,
+        )
+        self._separator(inner_custom, 2, pady=14)
+        self._entry_row(
+            inner_custom, 3,
+            title="API base URL",
+            hint="Base URL ending in /v1 (or the full /chat/completions address). HTTPS is "
+            "required; http:// is allowed only for localhost.",
+            variable=self.var_custom_api_base_url,
+            width=38,
+        )
+        self._separator(inner_custom, 4, pady=12)
+        self._entry_row(
+            inner_custom, 5,
+            title="Model name",
+            hint="Exact model ID from your provider, for example gpt-4o-mini, deepseek-chat, "
+            "or llama-3.3-70b-versatile.",
+            variable=self.var_custom_api_model,
+            width=30,
+        )
+        self._separator(inner_custom, 6, pady=12)
+        self._entry_row(
+            inner_custom, 7,
+            title="API key (optional)",
+            hint="Stored privately in custom_api_key.json on this PC; never shown again, never "
+            "written to integrations.json, logs, or spoken replies. Leave blank to keep a saved "
+            "key. Not required for local servers without authentication.",
+            variable=self.var_custom_api_key,
+            width=34,
+            show="\u2022",
+            buttons=[("Clear key", self._on_custom_clear_api_key, "secondary")],
+        )
+        self._custom_key_label = auto_wrap(
+            tk.Label(
+                inner_custom,
+                text="Custom API key: not set",
+                bg=COLORS["card"],
+                fg=COLORS["muted"],
+                font=F_SMALL,
+                justify="left",
+            ),
+            inner_custom,
+            margin=2,
+        )
+        self._custom_key_label.grid(row=8, column=0, sticky="w", pady=(8, 0))
+
         outer2, inner2 = make_card(parent)
         outer2.pack(fill="x", padx=28, pady=(16, 0))
         inner2.grid_columnconfigure(0, weight=1)
@@ -1711,8 +1782,9 @@ class SettingsApp(tk.Tk):
         self._toggle_row(
             inner2, 1,
             title="Enable cloud tiers",
-            hint="Off by default. When enabled, hard requests may fall back to Gemini, then "
-            "OpenRouter, before staying local. Requires your own API keys.",
+            hint="Off by default. When enabled, requests may also fall back to Gemini, "
+            "then OpenRouter, before staying local. Your custom API above, when switched on, "
+            "is tried first. Requires your own API keys.",
             variable=self.var_cloud,
         )
         key_box = tk.Frame(inner2, bg=COLORS["card"])
@@ -1730,8 +1802,9 @@ class SettingsApp(tk.Tk):
         key_hint = auto_wrap(
             tk.Label(
                 key_box,
-                text="Keys are read from Windows user environment variables or "
-                "%USERPROFILE%\\.openjarvis\\.env. They are never shown, spoken, or logged here.",
+                text="Gemini and OpenRouter keys are read from Windows user environment "
+                "variables or %USERPROFILE%\\.openjarvis\\.env. Your custom API key can be "
+                "saved above. Keys are never shown, spoken, or logged here.",
                 bg=COLORS["card"],
                 fg=COLORS["muted"],
                 font=F_SMALL,
@@ -1917,6 +1990,7 @@ class SettingsApp(tk.Tk):
         for var in self._form_vars:
             var.trace_add("write", self._on_form_change)
         self.var_discord_bot_token.trace_add("write", self._on_discord_token_change)
+        self.var_custom_api_key.trace_add("write", self._on_custom_api_key_change)
         self.var_voice_gender.trace_add("write", self._on_voice_gender_change)
         if self._instructions_text is not None:
             self._instructions_text.bind("<<Modified>>", self._on_instructions_modified)
@@ -1942,6 +2016,12 @@ class SettingsApp(tk.Tk):
         if self._loading:
             return
         self._update_discord_ui()
+        self._update_dirty_state()
+
+    def _on_custom_api_key_change(self, *_args) -> None:
+        if self._loading:
+            return
+        self._update_custom_api_ui()
         self._update_dirty_state()
 
     def _on_voice_gender_change(self, *_args) -> None:
@@ -2140,6 +2220,22 @@ class SettingsApp(tk.Tk):
         if self._discord_bot_clear_button is not None:
             self._discord_bot_clear_button.set_disabled(not stored and not typed_token)
 
+    def _update_custom_api_ui(self) -> None:
+        label = self._custom_key_label
+        if label is None:
+            return
+        typed = bool(self.var_custom_api_key.get().strip())
+        if typed:
+            text = "Custom API key: new key will be saved privately when you save."
+            color = COLORS["warn"]
+        elif self._custom_api_key_saved:
+            text = "Custom API key: saved privately on this PC."
+            color = COLORS["ok"]
+        else:
+            text = "Custom API key: not set (optional for local servers without authentication)."
+            color = COLORS["muted"]
+        label.configure(text=text, fg=color)
+
     def _format_slider_value(self, key: str) -> str:
         value = float(self._slider_vars[key].get())
         if key == "threshold":
@@ -2188,6 +2284,12 @@ class SettingsApp(tk.Tk):
         put("voice", f"{settings.voice_id}  ·  {settings.voice_speed:.2f}×")
         if settings.cloud_tiers:
             mode = "Cloud fallback enabled" + ("  ·  local-only override" if settings.local_only else "")
+            if settings.custom_api_enabled:
+                mode += "  ·  custom API first"
+        elif settings.custom_api_enabled:
+            mode = "Custom API & model"
+            if settings.local_only:
+                mode += "  ·  local-only override"
         else:
             mode = "Local-only" if settings.local_only else "Local-first  ·  cloud fallback off"
         put("mode", mode)
@@ -2216,7 +2318,7 @@ class SettingsApp(tk.Tk):
         put("integrations", "  ·  ".join(parts))
 
     def _compute_dirty(self) -> bool:
-        if self.var_discord_bot_token.get().strip():
+        if self.var_discord_bot_token.get().strip() or self.var_custom_api_key.get().strip():
             return True
         try:
             return self._collect() != self.current
@@ -2327,6 +2429,9 @@ class SettingsApp(tk.Tk):
             custom_ide_name=self.var_custom_ide_name.get().strip(),
             custom_ide_path=self.var_custom_ide_path.get().strip(),
             projects_dir=self.var_projects_dir.get().strip(),
+            custom_api_enabled=bool(self.var_custom_api_enabled.get()),
+            custom_api_base_url=self.var_custom_api_base_url.get().strip(),
+            custom_api_model=self.var_custom_api_model.get().strip(),
         )
 
     def _populate_wake_choices(self, model_id: str) -> None:
@@ -2428,9 +2533,14 @@ class SettingsApp(tk.Tk):
             self.var_custom_ide_name.set(settings.custom_ide_name)
             self.var_custom_ide_path.set(settings.custom_ide_path)
             self.var_projects_dir.set(settings.projects_dir)
+            self.var_custom_api_enabled.set(bool(settings.custom_api_enabled))
+            self.var_custom_api_base_url.set(settings.custom_api_base_url)
+            self.var_custom_api_model.set(settings.custom_api_model)
+            self.var_custom_api_key.set("")
             self._spotify_connected = core.spotify_connected(self.paths)
             self._discord_connected = core.discord_connected(self.paths)
             self._discord_bot_token_saved = core.discord_bot_token_present(self.paths)
+            self._custom_api_key_saved = core.custom_api_key_present(self.paths, self.env)
 
             self._ensure_model_choice(self._light_combo, self.var_light)
             self._ensure_model_choice(self._big_combo, self.var_big)
@@ -2446,6 +2556,7 @@ class SettingsApp(tk.Tk):
         self._update_ide_states()
         self._update_spotify_ui()
         self._update_discord_ui()
+        self._update_custom_api_ui()
         self._update_slider_labels()
         self._update_summary()
         self._update_dirty_state()
@@ -2783,8 +2894,16 @@ class SettingsApp(tk.Tk):
         if self._key_label is not None:
             gemini = "set" if status.keys.get("gemini") else "not set"
             openrouter = "set" if status.keys.get("openrouter") else "not set"
-            text = f"Gemini API key: {gemini}   ·   OpenRouter API key: {openrouter}"
-            if not (status.keys.get("gemini") or status.keys.get("openrouter")):
+            custom = "set" if status.keys.get("custom") else "not set"
+            text = (
+                f"Gemini API key: {gemini}   ·   OpenRouter API key: {openrouter}"
+                f"   ·   Custom API key: {custom}"
+            )
+            if not (
+                status.keys.get("gemini")
+                or status.keys.get("openrouter")
+                or status.keys.get("custom")
+            ):
                 text += "   ·   no keys found, cloud fallback stays dormant"
             self._key_label.configure(text=text)
 
@@ -3012,6 +3131,26 @@ class SettingsApp(tk.Tk):
             target=work, name="settings-discord-disconnect", daemon=True
         ).start()
 
+    def _on_custom_clear_api_key(self) -> None:
+        try:
+            core.clear_custom_api_key(self.paths)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(
+                "Could not clear the custom API key", str(exc), parent=self
+            )
+            return
+        self._custom_api_key_saved = core.custom_api_key_present(
+            self.paths, self.env
+        )
+        self._loading = True
+        try:
+            self.var_custom_api_key.set("")
+        finally:
+            self._loading = False
+        self._update_custom_api_ui()
+        self._update_dirty_state()
+        self._set_status("Saved custom API key cleared.", "muted")
+
     def _on_discord_clear_bot_token(self) -> None:
         try:
             core.clear_discord_bot_token(self.paths)
@@ -3115,8 +3254,12 @@ class SettingsApp(tk.Tk):
         token_problem = core.bot_token_validation_error(
             typed_token, self.paths, required=bool(desired.discord_bot_enabled)
         )
+        typed_custom_key = self.var_custom_api_key.get().strip()
         if token_problem:
             errors.append(token_problem)
+        custom_key_problem = core.custom_api_key_validation_error(typed_custom_key)
+        if custom_key_problem:
+            errors.append(custom_key_problem)
         if errors:
             messagebox.showerror(
                 "Check your settings",
@@ -3143,9 +3286,33 @@ class SettingsApp(tk.Tk):
                 self._loading = False
             token_saved = True
             self._update_discord_ui()
+        custom_key_saved = False
+        if typed_custom_key:
+            try:
+                core.write_custom_api_key(self.paths, typed_custom_key)
+            except Exception as exc:  # noqa: BLE001 - never echo the key
+                messagebox.showerror(
+                    "Could not save the custom API key", str(exc), parent=self
+                )
+                self._set_status("Could not save the custom API key.", "danger")
+                return False
+            self._custom_api_key_saved = True
+            self._loading = True
+            try:
+                self.var_custom_api_key.set("")
+            finally:
+                self._loading = False
+            custom_key_saved = True
+            self._update_custom_api_ui()
         if desired == self.current:
             self._update_dirty_state()
-            if token_saved:
+            if token_saved and custom_key_saved:
+                self._set_status(
+                    "Discord bot token and custom API key saved privately.", "ok"
+                )
+            elif custom_key_saved:
+                self._set_status("Custom API key saved privately.", "ok")
+            elif token_saved:
                 self._set_status("Discord bot token saved privately.", "ok")
             else:
                 self._set_status("No changes to save.", "muted")
@@ -3167,6 +3334,7 @@ class SettingsApp(tk.Tk):
         self.current = desired
         self._update_summary()
         self._update_discord_ui()
+        self._update_custom_api_ui()
         self._update_dirty_state()
         self._set_status("Saved · restart Jarvis to apply the new settings", "ok")
         if restart:
@@ -3432,6 +3600,11 @@ def run_smoke_test(paths: core.AppPaths) -> int:
         app.var_discord_bot_enabled.set(True)
         app.var_discord_bot_token.set(fake_token)
         app.var_discord_default_guild.set("Alpha")
+        fake_custom_key = "tk-smoke-custom-key-0123456789"
+        app.var_custom_api_enabled.set(True)
+        app.var_custom_api_base_url.set("https://api.example.com/v1")
+        app.var_custom_api_model.set("deepseek-chat")
+        app.var_custom_api_key.set(fake_custom_key)
         app.var_default_ide.set(vscode_label)
         app.update_idletasks()
         if not app._dirty:
@@ -3442,6 +3615,8 @@ def run_smoke_test(paths: core.AppPaths) -> int:
             raise RuntimeError("The form is still marked dirty after saving")
         if app.var_discord_bot_token.get():
             raise RuntimeError("The typed Discord bot token was not cleared after saving")
+        if app.var_custom_api_key.get():
+            raise RuntimeError("The typed custom API key was not cleared after saving")
         expected_env = {
             core.ENV_WAKE_THRESHOLD: "0.40",
             core.ENV_CLOUD_TIERS: "1",
@@ -3472,9 +3647,26 @@ def run_smoke_test(paths: core.AppPaths) -> int:
             raise RuntimeError("Discord bot toggle was not persisted")
         if integrations.get("discord_default_guild") != "Alpha":
             raise RuntimeError("Discord default server was not persisted")
+        if integrations.get("custom_api_enabled") is not True:
+            raise RuntimeError("Custom API enable flag was not persisted")
+        if integrations.get("custom_api_base_url") != "https://api.example.com/v1":
+            raise RuntimeError("Custom API base URL was not persisted")
+        if integrations.get("custom_api_model") != "deepseek-chat":
+            raise RuntimeError("Custom API model was not persisted")
         raw_integrations = paths.integrations_file.read_text(encoding="utf-8")
         if fake_token in raw_integrations or "bot_token" in raw_integrations:
             raise RuntimeError("integrations.json must never contain the bot token")
+        if fake_custom_key in raw_integrations or "api_key" in raw_integrations:
+            raise RuntimeError("integrations.json must never contain the custom API key")
+        if not paths.custom_api_key_file.is_file():
+            raise RuntimeError("The custom API key file was not written")
+        custom_payload = json.loads(
+            paths.custom_api_key_file.read_text(encoding="utf-8")
+        )
+        if custom_payload.get("api_key") != fake_custom_key:
+            raise RuntimeError("The custom API key file did not store the key")
+        if not core.custom_api_key_present(paths):
+            raise RuntimeError("The stored custom API key was not detected")
         if not paths.discord_bot_token_file.is_file():
             raise RuntimeError("The Discord bot token file was not written")
         token_payload = json.loads(paths.discord_bot_token_file.read_text(encoding="utf-8"))
@@ -3512,6 +3704,9 @@ def run_smoke_test(paths: core.AppPaths) -> int:
             "discord_client_id": "123456789012345678",
             "discord_bot_enabled": True,
             "discord_default_guild": "Alpha",
+            "custom_api_enabled": True,
+            "custom_api_base_url": "https://api.example.com/v1",
+            "custom_api_model": "deepseek-chat",
             "default_ide": "vscode",
         }
         for field, value in expected.items():
@@ -3519,6 +3714,9 @@ def run_smoke_test(paths: core.AppPaths) -> int:
                 raise RuntimeError(f"Reloaded {field} did not match the saved value")
         if reloaded != app.current:
             raise RuntimeError("Reloaded settings differ from the saved form state")
+        core.clear_custom_api_key(paths)
+        if core.custom_api_key_present(paths, env):
+            raise RuntimeError("Cleared custom API key was still detected")
         app.var_wake_model.set(core.wake_label(core.CUSTOM_WAKE_MODEL))
         app.update_idletasks()
         if not app._dirty:

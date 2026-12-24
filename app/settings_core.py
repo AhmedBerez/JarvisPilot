@@ -130,6 +130,10 @@ ENV_OLLAMA_HOST = "OLLAMA_HOST"
 ENV_WORKSPACE = "JARVIS_WORKSPACE"
 ENV_DISCORD_MUTE_HOTKEY = "JARVIS_DISCORD_MUTE_HOTKEY"
 ENV_DISCORD_DEAFEN_HOTKEY = "JARVIS_DISCORD_DEAFEN_HOTKEY"
+ENV_CUSTOM_API_ENABLED = "JARVIS_CUSTOM_API_ENABLED"
+ENV_CUSTOM_API_BASE_URL = "JARVIS_CUSTOM_API_BASE_URL"
+ENV_CUSTOM_API_MODEL = "JARVIS_CUSTOM_API_MODEL"
+ENV_CUSTOM_API_KEY = "JARVIS_CUSTOM_API_KEY"
 
 # Settings field -> user environment variable.  ``big_model`` is listed here
 # too, but its target value is always the chosen model (never "unset"), and
@@ -177,6 +181,9 @@ INTEGRATION_FIELDS: tuple[str, ...] = (
     "custom_ide_name",
     "custom_ide_path",
     "projects_dir",
+    "custom_api_enabled",
+    "custom_api_base_url",
+    "custom_api_model",
 )
 
 INTEGRATION_DEFAULTS: dict[str, Any] = {
@@ -193,6 +200,9 @@ INTEGRATION_DEFAULTS: dict[str, Any] = {
     "custom_ide_name": "",
     "custom_ide_path": "",
     "projects_dir": "",
+    "custom_api_enabled": False,
+    "custom_api_base_url": "",
+    "custom_api_model": "",
 }
 
 TRUTHY = {"1", "true", "yes"}
@@ -236,6 +246,7 @@ VOICE_GENDER: dict[str, str] = {
 }
 
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
+_CUSTOM_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$")
 _VOICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _DISCORD_CLIENT_ID_RE = re.compile(r"^\d{15,25}$")
@@ -510,6 +521,10 @@ class AppPaths:
         return self.config_home / "discord_bot_token.json"
 
     @property
+    def custom_api_key_file(self) -> Path:
+        return self.config_home / "custom_api_key.json"
+
+    @property
     def launcher_cmd(self) -> Path:
         return self.wake_dir / "start-jarvis-wake.cmd"
 
@@ -613,6 +628,11 @@ class Settings:
     discord_client_id: str = ""
     discord_bot_enabled: bool = False
     discord_default_guild: str = ""
+    # User-supplied OpenAI-compatible API/model (non-secret fields live in
+    # integrations.json; the API key lives in a write-only private file)
+    custom_api_enabled: bool = False
+    custom_api_base_url: str = ""
+    custom_api_model: str = ""
 
 
 def _valid_http_loopback_uri(uri: str) -> bool:
@@ -708,6 +728,55 @@ def hotkey_error(label: str, value: str) -> str | None:
             f"{label} must be modifiers plus one letter or number, "
             "for example Ctrl+Shift+M."
         )
+    return None
+
+
+def custom_api_url_error(value: Any) -> str | None:
+    """Validate a user-supplied OpenAI-compatible API base URL."""
+    text = str(value or "").strip()
+    if not text:
+        return "Enter the custom API base URL."
+    if len(text) > 400 or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return "Custom API base URL must be a single web address of 400 characters or fewer."
+    try:
+        parsed = urlparse(text)
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return "Custom API base URL is not valid."
+    if parsed.scheme not in {"http", "https"} or not host:
+        return "Custom API base URL must start with https:// (or http:// for localhost)."
+    if parsed.username is not None or parsed.password is not None:
+        return "Custom API base URL must not include a username or password."
+    if parsed.query or parsed.fragment:
+        return "Custom API base URL must not include a query string or #fragment."
+    if parsed.scheme == "http" and host not in {"127.0.0.1", "localhost", "::1"}:
+        return "Custom API base URL must use https:// (http:// is allowed only for localhost)."
+    if port is not None and not (1 <= port <= 65535):
+        return "Custom API base URL has an invalid port."
+    return None
+
+
+def custom_api_model_error(value: Any) -> str | None:
+    """Validate a user-supplied model ID/name for a custom API."""
+    text = str(value or "").strip()
+    if not text:
+        return "Enter the custom API model name."
+    if not _CUSTOM_MODEL_RE.match(text):
+        return (
+            "Custom API model name must be 1-120 characters and start with a letter "
+            "or digit; use letters, digits, or . _ : / @ + -"
+        )
+    return None
+
+
+def custom_api_key_validation_error(key: Any) -> str | None:
+    """Validate a typed custom API key (blank means keep the saved key)."""
+    text = str(key or "").strip()
+    if not text:
+        return None
+    if len(text) > 1024 or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        return "Custom API key must be a single line of 1024 characters or fewer."
     return None
 
 
@@ -839,6 +908,20 @@ def validate_settings(settings: Settings) -> list[str]:
         problem = _path_problem("Projects folder", projects)
         if problem:
             errors.append(problem)
+    custom_url = str(settings.custom_api_base_url or "").strip()
+    custom_model = str(settings.custom_api_model or "").strip()
+    if custom_url:
+        url_problem = custom_api_url_error(custom_url)
+        if url_problem:
+            errors.append(url_problem)
+    elif settings.custom_api_enabled:
+        errors.append("Enter the custom API base URL before enabling your custom API and model.")
+    if custom_model:
+        model_problem = custom_api_model_error(custom_model)
+        if model_problem:
+            errors.append(model_problem)
+    elif settings.custom_api_enabled:
+        errors.append("Enter the custom API model name before enabling your custom API and model.")
     return errors
 
 
@@ -1165,6 +1248,9 @@ def read_integrations(paths: AppPaths) -> dict[str, Any]:
     result["custom_ide_name"] = str(payload.get("custom_ide_name") or "").strip()
     result["custom_ide_path"] = str(payload.get("custom_ide_path") or "").strip()
     result["projects_dir"] = str(payload.get("projects_dir") or "").strip()
+    result["custom_api_enabled"] = parse_bool_flag(payload.get("custom_api_enabled"))
+    result["custom_api_base_url"] = str(payload.get("custom_api_base_url") or "").strip()
+    result["custom_api_model"] = str(payload.get("custom_api_model") or "").strip()
     return result
 
 
@@ -1464,6 +1550,9 @@ def load_settings(paths: AppPaths, env: EnvStore | None = None) -> Settings:
         custom_ide_name=str(integrations["custom_ide_name"]),
         custom_ide_path=str(integrations["custom_ide_path"]),
         projects_dir=str(integrations["projects_dir"]),
+        custom_api_enabled=bool(integrations["custom_api_enabled"]),
+        custom_api_base_url=str(integrations["custom_api_base_url"]),
+        custom_api_model=str(integrations["custom_api_model"]),
         discord_mute_hotkey=discord_mute_hotkey,
         discord_deafen_hotkey=discord_deafen_hotkey,
     )
@@ -1872,7 +1961,11 @@ def _dotenv_files(paths: AppPaths, extra: Iterable[Path] = ()) -> list[Path]:
 
 def parse_dotenv_presence(text: str) -> dict[str, bool]:
     """Report which known API keys have non-empty values (never the values)."""
-    found = {"GEMINI_API_KEY": False, "OPENROUTER_API_KEY": False}
+    found = {
+        "GEMINI_API_KEY": False,
+        "OPENROUTER_API_KEY": False,
+        "JARVIS_CUSTOM_API_KEY": False,
+    }
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#") or "=" not in stripped:
@@ -1884,6 +1977,55 @@ def parse_dotenv_presence(text: str) -> dict[str, bool]:
         if key in found and raw.strip().strip('"').strip("'").strip():
             found[key] = True
     return found
+
+
+def read_custom_api_key(paths: AppPaths) -> str:
+    """Return the saved custom API key, or an empty string (never log it)."""
+    payload = _load_json_dict(paths.custom_api_key_file)
+    return str(payload.get("api_key") or "").strip()
+
+
+def write_custom_api_key(paths: AppPaths, key: str) -> None:
+    """Store the custom API key in a private, owner-only JSON file."""
+    text = str(key or "").strip()
+    problem = custom_api_key_validation_error(text)
+    if problem:
+        raise ValueError(problem)
+    if not text:
+        raise ValueError("Enter a custom API key to save.")
+    _private_write_text(
+        paths.custom_api_key_file,
+        json.dumps({"api_key": text}, indent=2) + "\n",
+    )
+
+
+def clear_custom_api_key(paths: AppPaths) -> None:
+    try:
+        paths.custom_api_key_file.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def custom_api_key_present(
+    paths: AppPaths,
+    env: EnvStore | None = None,
+    *,
+    extra_dotenv: Iterable[Path] = (),
+) -> bool:
+    """True when a custom API key exists in env, .env, or the private file."""
+    env = env or RegistryEnvStore(notify=False)
+    if str(env.get(ENV_CUSTOM_API_KEY) or "").strip():
+        return True
+    if read_custom_api_key(paths):
+        return True
+    for candidate in _dotenv_files(paths, extra_dotenv):
+        try:
+            text = candidate.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if parse_dotenv_presence(text).get(ENV_CUSTOM_API_KEY):
+            return True
+    return False
 
 
 def key_presence(
@@ -1901,7 +2043,11 @@ def key_presence(
         flags = parse_dotenv_presence(text)
         gemini = gemini or flags["GEMINI_API_KEY"]
         openrouter = openrouter or flags["OPENROUTER_API_KEY"]
-    return {"gemini": gemini, "openrouter": openrouter}
+    return {
+        "gemini": gemini,
+        "openrouter": openrouter,
+        "custom": custom_api_key_present(paths, env, extra_dotenv=extra_dotenv),
+    }
 
 
 @dataclass
@@ -1915,7 +2061,7 @@ class ServiceStatus:
         default_factory=lambda: {"local_only": False, "force_big": False}
     )
     keys: dict[str, bool] = field(
-        default_factory=lambda: {"gemini": False, "openrouter": False}
+        default_factory=lambda: {"gemini": False, "openrouter": False, "custom": False}
     )
 
 

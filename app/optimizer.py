@@ -345,7 +345,13 @@ def _check_phase4() -> dict:
             "local_only": llm_router.load_state().get("local_only", False),
             "state_path": str(llm_router.state_path()),
             "keys": llm_router.key_status(),
-            "models": [llm_router.GEMINI_MODEL, llm_router.OPENROUTER_MODEL, llm_router._local_model_name()],
+            "custom_api": llm_router.custom_provider_status(),
+            "models": [
+                llm_router.GEMINI_MODEL,
+                llm_router.OPENROUTER_MODEL,
+                llm_router._custom_model_name(),
+                llm_router._local_model_name(),
+            ],
         }
     except Exception as exc:
         return {"error": str(exc)}

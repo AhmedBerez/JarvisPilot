@@ -18,7 +18,7 @@ param(
     [switch]$Check,
     [switch]$DryRun,
     [switch]$Yes,
-    [ValidateSet('auto', 'single', 'dual')][string]$Models = 'auto',
+    [ValidateSet('auto', 'single', 'dual', 'custom')][string]$Models = 'auto',
     [string]$Root = '',
     [switch]$SkipModels,
     [switch]$SkipPrefetch,

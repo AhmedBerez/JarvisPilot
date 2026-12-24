@@ -62,6 +62,87 @@ class SettingsModelTests(unittest.TestCase):
         errors = core.validate_settings(s)
         self.assertFalse(any("Custom only" in e for e in errors))
 
+    def test_custom_api_defaults_and_fields(self) -> None:
+        s = core.Settings()
+        self.assertFalse(s.custom_api_enabled)
+        self.assertEqual(s.custom_api_base_url, "")
+        self.assertEqual(s.custom_api_model, "")
+        for key, expected in (
+            ("custom_api_enabled", False),
+            ("custom_api_base_url", ""),
+            ("custom_api_model", ""),
+        ):
+            self.assertIn(key, core.INTEGRATION_FIELDS)
+            self.assertEqual(core.INTEGRATION_DEFAULTS[key], expected)
+
+    def test_custom_api_url_validation(self) -> None:
+        for good in (
+            "https://api.openai.com/v1",
+            "https://openrouter.ai/api/v1",
+            "https://api.example.com/v1/chat/completions",
+            "http://localhost:1234/v1",
+            "http://127.0.0.1:11434/v1",
+            "http://[::1]:8080/v1",
+        ):
+            self.assertIsNone(core.custom_api_url_error(good), good)
+        for bad in (
+            "",
+            "api.example.com/v1",
+            "http://api.example.com/v1",
+            "ftp://api.example.com/v1",
+            "https://user:pass@api.example.com/v1",
+            "https://api.example.com/v1?x=1",
+            "https://api.example.com/v1#frag",
+            "https://api.example.com/v1 extra",
+            "https://" + "a" * 400 + ".com/v1",
+        ):
+            self.assertIsNotNone(core.custom_api_url_error(bad), bad)
+
+    def test_custom_api_model_validation(self) -> None:
+        for good in (
+            "gpt-4o-mini",
+            "deepseek-chat",
+            "meta-llama/Llama-3.3-70B-Instruct",
+            "qwen2.5:7b",
+            "model@2026",
+        ):
+            self.assertIsNone(core.custom_api_model_error(good), good)
+        for bad in ("", "   ", "bad model", "-leading", "model\nother", "m" * 121):
+            self.assertIsNotNone(core.custom_api_model_error(bad), repr(bad))
+
+    def test_custom_api_enable_requires_url_and_model(self) -> None:
+        errors = core.validate_settings(core.Settings(custom_api_enabled=True))
+        self.assertIn(
+            "Enter the custom API base URL before enabling your custom API and model.",
+            errors,
+        )
+        self.assertIn(
+            "Enter the custom API model name before enabling your custom API and model.",
+            errors,
+        )
+        valid = core.Settings(
+            custom_api_enabled=True,
+            custom_api_base_url="https://api.example.com/v1",
+            custom_api_model="deepseek-chat",
+        )
+        self.assertEqual(core.validate_settings(valid), [])
+        bad_url = core.Settings(
+            custom_api_enabled=False,
+            custom_api_base_url="http://api.example.com/v1",
+        )
+        self.assertTrue(
+            any(
+                "must use https://" in error
+                for error in core.validate_settings(bad_url)
+            )
+        )
+
+    def test_custom_api_key_validation(self) -> None:
+        self.assertIsNone(core.custom_api_key_validation_error(""))
+        self.assertIsNone(core.custom_api_key_validation_error("  sk-abc  "))
+        self.assertIsNotNone(core.custom_api_key_validation_error("line1\nline2"))
+        self.assertIsNotNone(core.custom_api_key_validation_error("k" * 1025))
+
     def test_access_switches_env_defaults(self) -> None:
         env = core.MemoryEnvStore()
         # No env vars -> all True
@@ -606,6 +687,82 @@ class PersistenceTests(unittest.TestCase):
         )
 
 
+    def test_custom_api_roundtrip(self) -> None:
+        desired = core.Settings(
+            custom_api_enabled=True,
+            custom_api_base_url="https://api.example.com/v1",
+            custom_api_model="deepseek-chat",
+        )
+        result = core.save_settings(
+            core.Settings(), desired, self.paths, env=self.env, shortcuts=self.shortcuts
+        )
+        self.assertTrue(result.integrations_changed)
+        self.assertFalse(result.env_changes)
+        raw = json.loads(self.paths.integrations_file.read_text(encoding="utf-8"))
+        self.assertIs(raw["custom_api_enabled"], True)
+        self.assertEqual(raw["custom_api_base_url"], "https://api.example.com/v1")
+        self.assertEqual(raw["custom_api_model"], "deepseek-chat")
+        self.assertNotIn("api_key", raw)
+        reloaded = core.load_settings(self.paths, self.env)
+        self.assertTrue(reloaded.custom_api_enabled)
+        self.assertEqual(reloaded.custom_api_base_url, "https://api.example.com/v1")
+        self.assertEqual(reloaded.custom_api_model, "deepseek-chat")
+
+    def test_custom_api_key_helpers(self) -> None:
+        key = "tk-test-custom-0123456789"
+        self.assertEqual(core.read_custom_api_key(self.paths), "")
+        self.assertFalse(core.custom_api_key_present(self.paths, self.env))
+        with self.assertRaises(ValueError):
+            core.write_custom_api_key(self.paths, "   ")
+        with self.assertRaises(ValueError):
+            core.write_custom_api_key(self.paths, "line1\nline2")
+        self.assertFalse(self.paths.custom_api_key_file.exists())
+        core.write_custom_api_key(self.paths, f"  {key}  ")
+        stored = json.loads(
+            self.paths.custom_api_key_file.read_text(encoding="utf-8")
+        )
+        self.assertEqual(stored, {"api_key": key})
+        self.assertEqual(core.read_custom_api_key(self.paths), key)
+        self.assertTrue(core.custom_api_key_present(self.paths, self.env))
+        presence = core.key_presence(self.paths, self.env)
+        self.assertTrue(presence["custom"])
+        for value in presence.values():
+            self.assertIsInstance(value, bool)
+        self.assertEqual(presence, {"gemini": False, "openrouter": False, "custom": True})
+        core.clear_custom_api_key(self.paths)
+        self.assertFalse(self.paths.custom_api_key_file.exists())
+        self.assertFalse(core.custom_api_key_present(self.paths, self.env))
+        self.assertFalse(core.key_presence(self.paths, self.env)["custom"])
+        core.clear_custom_api_key(self.paths)  # Idempotent.
+
+    def test_custom_api_key_env_and_dotenv_presence(self) -> None:
+        env = core.MemoryEnvStore()
+        env.set(core.ENV_CUSTOM_API_KEY, "tk-env-key")
+        self.assertTrue(core.custom_api_key_present(self.paths, env))
+        self.assertTrue(core.key_presence(self.paths, env)["custom"])
+        env.delete(core.ENV_CUSTOM_API_KEY)
+        self.assertFalse(core.custom_api_key_present(self.paths, env))
+        env_file = self.config / "custom.env"
+        env_file.write_text(
+            "JARVIS_CUSTOM_API_KEY=tk-dotenv-key\n", encoding="utf-8"
+        )
+        self.assertTrue(
+            core.custom_api_key_present(
+                self.paths, env, extra_dotenv=(env_file,)
+            )
+        )
+        self.assertTrue(
+            core.key_presence(self.paths, env, extra_dotenv=(env_file,))["custom"]
+        )
+        flags = core.parse_dotenv_presence(env_file.read_text(encoding="utf-8"))
+        self.assertTrue(flags["JARVIS_CUSTOM_API_KEY"])
+        self.assertFalse(
+            core.parse_dotenv_presence("JARVIS_CUSTOM_API_KEY=\n")[
+                "JARVIS_CUSTOM_API_KEY"
+            ]
+        )
+
+
 class WakeSelectionTests(unittest.TestCase):
     def test_preset_selection(self) -> None:
         sel = wake_common.wake_selection({"JARVIS_WAKE_MODEL": "alexa"})
@@ -810,6 +967,82 @@ class SettingsAppSmokeTests(unittest.TestCase):
                     message,
                 )
                 self.assertFalse(paths.integrations_file.exists())
+                self.assertTrue(app._dirty)
+            finally:
+                try:
+                    app.destroy()
+                except Exception:
+                    pass
+
+
+    def test_custom_api_form_save_and_clear(self) -> None:
+        import settings_app as sa
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "install"
+            config = Path(tmp) / "config"
+            config.mkdir(parents=True)
+            paths = core.resolve_paths(root, config, appdata=Path(tmp) / "appdata")
+            env = core.MemoryEnvStore()
+            shortcuts = core.MemoryShortcutOps()
+            app = sa.SettingsApp(paths, env=env, shortcuts=shortcuts)
+            try:
+                app.update_idletasks()
+                app.update()
+                fake_key = "tk-form-test-0123456789"
+                app.var_custom_api_enabled.set(True)
+                app.var_custom_api_base_url.set("https://api.example.com/v1")
+                app.var_custom_api_model.set("deepseek-chat")
+                app.var_custom_api_key.set(fake_key)
+                app.update_idletasks()
+                self.assertTrue(app._dirty)
+                with patch.object(sa.messagebox, "showerror") as showerror:
+                    self.assertTrue(app._save())
+                showerror.assert_not_called()
+                self.assertEqual(app.var_custom_api_key.get(), "")
+                self.assertFalse(app._dirty)
+                self.assertEqual(core.read_custom_api_key(paths), fake_key)
+                raw_integrations = paths.integrations_file.read_text(encoding="utf-8")
+                self.assertNotIn(fake_key, raw_integrations)
+                self.assertNotIn("api_key", raw_integrations)
+                reloaded = core.load_settings(paths, env)
+                self.assertTrue(reloaded.custom_api_enabled)
+                self.assertEqual(
+                    reloaded.custom_api_base_url, "https://api.example.com/v1"
+                )
+                self.assertEqual(reloaded.custom_api_model, "deepseek-chat")
+                self.assertFalse(reloaded.cloud_tiers)
+                self.assertEqual(app.current, reloaded)
+                self.assertTrue(app._custom_api_key_saved)
+                self.assertIn(
+                    "saved privately",
+                    app._custom_key_label.cget("text").lower(),
+                )
+
+                # Saving only a new API key keeps the form clean too.
+                app.var_custom_api_key.set("tk-replacement-key-987654321")
+                app.update_idletasks()
+                self.assertTrue(app._dirty)
+                self.assertTrue(app._save())
+                self.assertEqual(
+                    core.read_custom_api_key(paths), "tk-replacement-key-987654321"
+                )
+                self.assertFalse(app._dirty)
+
+                app._on_custom_clear_api_key()
+                self.assertFalse(paths.custom_api_key_file.exists())
+                self.assertFalse(app._custom_api_key_saved)
+                self.assertFalse(core.custom_api_key_present(paths, env))
+                self.assertFalse(app._dirty)
+
+                # Missing base URL blocks enabling the custom API.
+                app.var_custom_api_base_url.set("")
+                app.update_idletasks()
+                with patch.object(sa.messagebox, "showerror") as showerror:
+                    self.assertFalse(app._save())
+                self.assertIn(
+                    "Enter the custom API base URL before enabling your custom API and model.",
+                    showerror.call_args.args[1],
+                )
                 self.assertTrue(app._dirty)
             finally:
                 try:

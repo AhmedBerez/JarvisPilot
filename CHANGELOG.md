@@ -82,6 +82,28 @@
   SmartScreen publisher warnings still require a trusted code-signing
   certificate and reputation; local self-signed builds remain `UnknownError`
   on other PCs. Installer tests assert the manifest and unblock hook.
+- **Bring your own API and model (custom provider)**: new optional
+  OpenAI-compatible custom provider in Settings → Models → Custom API & model.
+  Non-secret fields (`custom_api_enabled`, `custom_api_base_url`,
+  `custom_api_model`) live in `integrations.json`; the API key is stored
+  privately in owner-only `custom_api_key.json` and never logged, spoken, or
+  returned. When switched on, the router tries the custom API first — ahead of
+  local Ollama and even before the cloud chain — and falls back to local
+  models (or Gemini → OpenRouter when cloud tiers are on) on failure. Custom
+  routing works for localhost endpoints without an internet probe and honors
+  env overrides `JARVIS_CUSTOM_API_ENABLED` / `BASE_URL` / `MODEL` / `KEY`
+  (env → `.env` → private file). Covered by new tests in
+  `app/test_phase4.py` (`CustomProviderTests`) and `app/test_settings.py`.
+- **Installer custom model selection**: the installer now offers a "Custom"
+  model setup option (option 3) in addition to dual/single. Users can enter
+  their own Ollama model tags for the light model, optional big model, and
+  vision model, and choose single or dual mode. Supported via `-Models custom`
+  in `setup.ps1` and `--models custom` in `installer/install.py`.
+- **README and open-source presentation**: rewrote README with clearer
+  feature, install, custom API/model, cloud fallback, privacy, configuration,
+  and troubleshooting sections; added badges and updated test counts
+  (323 app + 12 installer). Reviewed LICENSE/NOTICE/CONTRIBUTING for
+  public-open-source presentation.
 - **GitHub Copilot context**: added `.github/copilot-instructions.md` with
   the architecture map, non-negotiable safety/privacy invariants, test
   commands, Git/GitHub rules, and release-signing notes so the GitHub Copilot

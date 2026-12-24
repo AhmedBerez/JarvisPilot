@@ -476,11 +476,13 @@ def recommended_mode(tier: dict[str, Any], vram_gb: float, ram_gb: float) -> str
     return "single"
 
 
-def models_for(mode: str) -> tuple[str, str]:
-    light = MODELS["models"]["light"]["tag"]
+def models_for(mode: str, light: str | None = None, big: str | None = None) -> tuple[str, str]:
+    if mode == "custom":
+        return light or MODELS["models"]["light"]["tag"], big or light or MODELS["models"]["light"]["tag"]
+    light_tag = MODELS["models"]["light"]["tag"]
     if mode == "dual":
-        return light, MODELS["models"]["big"]["tag"]
-    return light, light
+        return light_tag, MODELS["models"]["big"]["tag"]
+    return light_tag, light_tag
 
 
 @dataclass
@@ -511,12 +513,19 @@ def default_config_home() -> Path:
     return Path.home() / ".openjarvis"
 
 
-def build_plan(args: argparse.Namespace, specs: Specs, mode: str | None = None) -> Plan:
+def build_plan(
+    args: argparse.Namespace,
+    specs: Specs,
+    mode: str | None = None,
+    custom_light: str | None = None,
+    custom_big: str | None = None,
+    custom_vision: str | None = None,
+) -> Plan:
     tier = choose_tier(specs.vram_gb)
     recommended = recommended_mode(tier, specs.vram_gb, specs.ram_gb)
     if mode is None:
         mode = args.models if args.models != "auto" else recommended
-    light, big = models_for(mode)
+    light, big = models_for(mode, custom_light, custom_big)
     models_gb = sum(
         MODELS["models"][key]["download_gb"]
         for key in ("light", "big")
@@ -532,7 +541,7 @@ def build_plan(args: argparse.Namespace, specs: Specs, mode: str | None = None) 
         mode=mode,
         light=light,
         big=big,
-        vision=MODELS["models"]["vision"]["tag"],
+        vision=custom_vision or MODELS["models"]["vision"]["tag"],
         root=root,
         config_home=config_home,
         estimated_disk_gb=round(estimate, 1),
@@ -547,17 +556,44 @@ def ask_mode(tier: dict[str, Any], recommended: str, specs: Specs) -> str:
     say("               Fast everyday replies, 9B model only for hard tasks.")
     say(f"    2) Single - {MODELS['models']['light']['tag']} only")
     say("               Smallest download and lowest VRAM/RAM use.")
+    say("    3) Custom - enter your own Ollama model tags (single or dual).")
     default = 1 if recommended == "dual" else 2
     try:
-        answer = input(f"  Choose 1 or 2 [default {default}]: ").strip()
+        answer = input(f"  Choose 1, 2 or 3 [default {default}]: ").strip()
     except EOFError:
         answer = ""
     if not answer:
         answer = str(default)
+    if answer == "3":
+        return "custom"
     if answer not in {"1", "2"}:
         say("  Unrecognized choice; using the recommendation.")
         answer = str(default)
     return "dual" if answer == "1" else "single"
+
+
+def ask_custom_models() -> tuple[str, str | None, str]:
+    """Prompt the user for custom Ollama model tags.
+
+    Returns (light_model, big_model_or_None, vision_model).
+    """
+    say()
+    say("  Custom model setup")
+    say("  Enter Ollama model tags (for example qwen3.5:2b, llama3.1:8b, etc.).")
+    light = input("  Light model tag (everyday chat, tools, vision): ").strip()
+    if not light:
+        light = MODELS['models']['light']['tag']
+        say(f"  Using default light model: {light}")
+    big = input("  Big model tag (hard tasks; press Enter for none/single): ").strip()
+    if not big:
+        big = None
+        say("  Single model mode.")
+    else:
+        say(f"  Dual model mode: {light} + {big}")
+    vision = input(f"  Vision model tag [{light}]: ").strip()
+    if not vision:
+        vision = light
+    return light, big, vision
 
 
 def print_check(plan: Plan) -> None:
@@ -1091,7 +1127,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--check", action="store_true", help="report specs and exit")
     parser.add_argument("--dry-run", action="store_true", help="show the plan and exit")
     parser.add_argument("--yes", action="store_true", help="accept the recommended choices")
-    parser.add_argument("--models", choices=["auto", "single", "dual"], default="auto")
+    parser.add_argument("--models", choices=["auto", "single", "dual", "custom"], default="auto")
     parser.add_argument("--root", default="", help="install folder (default: %%LOCALAPPDATA%%\\Jarvis)")
     parser.add_argument("--config-home", default="", help="config folder (default: ~/.openjarvis)")
     parser.add_argument("--skip-models", action="store_true")
@@ -1124,6 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         print_check(plan)
         chosen = None
+        custom_light = custom_big = custom_vision = None
         if (
             args.models == "auto"
             and plan.tier["mode"] == "ask"
@@ -1131,8 +1168,17 @@ def main(argv: list[str] | None = None) -> int:
             and sys.stdin.isatty()
         ):
             chosen = ask_mode(plan.tier, plan.recommended, specs)
+            if chosen == "custom":
+                custom_light, custom_big, custom_vision = ask_custom_models()
         if chosen:
-            plan = build_plan(args, specs, mode=chosen)
+            plan = build_plan(
+                args,
+                specs,
+                mode=chosen,
+                custom_light=custom_light,
+                custom_big=custom_big,
+                custom_vision=custom_vision,
+            )
         print_plan(plan)
         if plan.mode == "dual" and plan.specs.vram_gb < 8:
             say()

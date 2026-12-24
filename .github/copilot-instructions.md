@@ -25,8 +25,10 @@ coding agent, Copilot CLI, and editor chat. Read `README.md` and
   - `task_automator.py` — saved custom tasks, triggers, schedules. Caches
     config roots and a normalized trigger index invalidated by file stat/save.
   - `llm_router.py` — local router on `127.0.0.1:11435`. Tier 1 is
-    `qwen3.5:2b`; Tier 2 is `qwen3.5:9b` for hard tasks. Cloud chain
-    (Gemini → OpenRouter) is off unless `JARVIS_CLOUD_TIERS=1`.
+    `qwen3.5:2b`; Tier 2 is `qwen3.5:9b` for hard tasks. A user-supplied
+    OpenAI-compatible custom API/model (Settings → Models) is tried first when
+    switched on, ahead of local and cloud. Cloud chain (Gemini → OpenRouter)
+    is off unless `JARVIS_CLOUD_TIERS=1`.
   - `permissions.py` — three-tier permission engine and confirmation prompts.
   - `process_manager.py`, `context_guard.py`, `persona.py`,
     `access_control.py` — app/task control, Game Mode, assistant identity,
@@ -145,7 +147,7 @@ Pop-Location
 & $py -X utf8 -B .\installer\test_installer.py
 ```
 
-Expected baseline: 303 app tests, 12 installer tests, and a passing Tk smoke
+Expected baseline: 323 app tests, 12 installer tests, and a passing Tk smoke
 test that builds all nine Settings pages in a temporary folder. Use `-B` to
 avoid writing `__pycache__` into the repository. Use temporary files/env
 overrides for tests; never touch the user's real settings, tokens, or live
